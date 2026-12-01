@@ -101,6 +101,12 @@ def main():
     ap.add_argument("--gap", type=float, default=0.4, help="세그먼트 사이 무음(초)")
     ap.add_argument("--cfg-scale", type=float, default=1.3)
     ap.add_argument("--ddpm-steps", type=int, default=10)
+    # 기본 float16 (2026-12-01 확정). 원본 데모는 MPS에서 float32를 강제했지만
+    # 16GB 맥미니에선 13.3GB를 잡아 스왑 스래싱(12분, 스왑 +4GB)이 났다.
+    # 같은 대본 비교: float16 = 8.4GB / 5분 / 스왑 +0.25GB, 청취 품질 수용 가능.
+    # 되돌리려면 VIBEVOICE_DTYPE=float32.
+    ap.add_argument("--dtype", choices=["float32", "float16", "bfloat16"],
+                    default=os.environ.get("VIBEVOICE_DTYPE", "float16"))
     args = ap.parse_args()
 
     if not args.model:
@@ -126,13 +132,13 @@ def main():
     t0 = time.time()
     processor = VibeVoiceProcessor.from_pretrained(args.model)
     model = VibeVoiceForConditionalGenerationInference.from_pretrained(
-        args.model, torch_dtype=torch.float32, attn_implementation="sdpa", device_map=None,
+        args.model, torch_dtype=getattr(torch, args.dtype), attn_implementation="sdpa", device_map=None,
     )
     model.to("mps")
     model.eval()
     model.set_ddpm_inference_steps(num_steps=args.ddpm_steps)
     load_sec = time.time() - t0
-    print(f"[relay] 모델 로드 {load_sec:.1f}초", flush=True)
+    print(f"[relay] 모델 로드 {load_sec:.1f}초 (dtype={args.dtype})", flush=True)
 
     # 워밍업 — 실측 4회 연속 첫 세그먼트만 RTF가 2~3배 튀는 현상(4.0~7.3x vs
     # 나머지 2.2~2.6x 균일) 확인. MPS 커널/디퓨전 샘플러가 첫 generate() 호출에서

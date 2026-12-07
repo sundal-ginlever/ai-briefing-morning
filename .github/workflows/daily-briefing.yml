@@ -42,7 +42,11 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      # ffmpeg는 긴급 대체 경로(SKIP_AUDIO=false + Gemini TTS)에서만 쓰인다.
+      # 평시엔 건너뛴다: 2026-12-04 apt-get이 15분 타임아웃까지 멈춰 그날 대본이 통째로 누락됨.
       - name: Install ffmpeg
+        if: ${{ (vars.SKIP_AUDIO || 'true') != 'true' }}
+        timeout-minutes: 5
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install dependencies

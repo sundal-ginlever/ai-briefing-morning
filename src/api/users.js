@@ -71,6 +71,9 @@ export async function getBriefingHistory(userId, limit = 30) {
     .from('a_briefing_logs')
     .select('id, date, script, audio_url, llm_provider, tts_provider, duration_ms, created_at')
     .eq('user_id', userId)
+    // 공개 페이지·피드 전용 조회라 음성이 있는 회차만 센다. 음성 없는 행(TTS 대기·실패)이
+    // limit을 차지하면 목록과 피드의 회차 수가 줄어든다.
+    .not('audio_url', 'is', null)
     .order('date', { ascending: false })
     .limit(limit)
 

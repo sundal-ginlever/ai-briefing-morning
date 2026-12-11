@@ -36,7 +36,12 @@ async function serveStaticFile(req, res, reqPath) {
     const stat = await fs.stat(filePath)
     if (stat.isFile()) {
       const ext = path.extname(filePath)
-      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'text/plain' })
+      // 정적 파일도 함수(src/index.js)를 거쳐 나가므로 CDN에 하루 캐시시킨다.
+      // 브라우저는 5분만 들고 있게 해 새 배포가 빨리 보이게 한다(CDN은 배포마다 비워짐).
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'text/plain',
+        'Cache-Control': 'public, max-age=300, s-maxage=86400',
+      })
       const data = await fs.readFile(filePath)
       return res.end(data)
     }
@@ -70,7 +75,6 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
 function addSecurityHeaders(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('X-Frame-Options', 'DENY')
-  res.setHeader('X-XSS-Protection', '1; mode=block')
   res.setHeader('Content-Security-Policy', CSP)
 
   // CORS — 화이트리스트가 있으면 매칭 Origin만 허용, 없으면 '*'(현행)
@@ -97,7 +101,7 @@ const server = createServer(async (req, res) => {
   const pathName = new URL(req.url, 'http://localhost').pathname
 
   if (pathName === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     return res.end(JSON.stringify({ status: 'ok', ts: new Date().toISOString() }))
   }
 

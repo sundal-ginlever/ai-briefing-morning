@@ -21,8 +21,15 @@ const EPISODE_LIMIT = 30
 
 // ─── 응답 헬퍼 ───────────────────────────────────────────────────────────────
 
+// 브리핑은 하루 한 번 갱신된다. 성공 응답은 Vercel CDN이 10분 캐시하고, 만료 후 1시간은
+// 이전 응답을 즉시 내주며 뒤에서 갱신한다 → 페이지 방문·팟캐스트 앱 폴링이 매번
+// Supabase를 치지 않는다. (CDN 캐시는 배포마다 비워지므로 코드 변경과 어긋나지 않는다)
+const CACHE_OK = 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600'
+
 function json(res, status, data) {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
+  const headers = { 'Content-Type': 'application/json' }
+  headers['Cache-Control'] = status === 200 ? CACHE_OK : 'no-store'
+  res.writeHead(status, headers)
   res.end(JSON.stringify(data))
 }
 
@@ -124,26 +131,31 @@ async function handleFeed(req, res, url) {
     for (const log of history) {
       if (!log.audio_url) continue
 
+      // 대본·길이가 비어 있는 행 하나 때문에 피드 전체가 500이 되지 않도록 방어
+      const script  = log.script ?? ''
       const pubDate = new Date(log.created_at).toUTCString()
       const guid = `briefing-${userId}-${log.id}`
-      const cleanSummary = log.script.replace(/\[PAUSE\]/ig, ' ').slice(0, 250) + '...'
+      const cleanSummary = script.replace(/\[PAUSE\]/ig, ' ').slice(0, 250) + '...'
+      const durationTag = log.duration_ms
+        ? `    <itunes:duration>${Math.round(log.duration_ms / 1000)}</itunes:duration>\n`
+        : ''
 
       xml += `  <item>\n`
       xml += `    <title>☀️ AI Briefing - ${escapeXml(log.date)}</title>\n`
       xml += `    <itunes:author>AI Anchor</itunes:author>\n`
       xml += `    <itunes:summary>${escapeXml(cleanSummary)}</itunes:summary>\n`
-      xml += `    <description><![CDATA[${log.script.replace(/\]\]>/g, ']]&gt;').replace(/\n/g, '<br/>')}]]></description>\n`
+      xml += `    <description><![CDATA[${script.replace(/\]\]>/g, ']]&gt;').replace(/\n/g, '<br/>')}]]></description>\n`
       xml += `    <pubDate>${pubDate}</pubDate>\n`
       xml += `    <enclosure url="${escapeXml(log.audio_url)}" length="0" type="audio/mpeg"/>\n`
       xml += `    <guid isPermaLink="false">${guid}</guid>\n`
-      xml += `    <itunes:duration>${Math.round(log.duration_ms / 1000)}</itunes:duration>\n`
+      xml += durationTag
       xml += `    <itunes:explicit>no</itunes:explicit>\n`
       xml += `  </item>\n`
     }
 
     xml += `</channel>\n</rss>`
 
-    res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' })
+    res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8', 'Cache-Control': CACHE_OK })
     res.end(xml)
   } catch (e) {
     logger.error(`[api/feed] Failed to generate RSS: ${e.message}`)
@@ -174,7 +186,8 @@ export async function handleApiRequest(req, res) {
 
     return err(res, 404, 'Not found')
   } catch (e) {
+    // 내부 오류 문구(DB 에러 등)는 로그에만 남기고 공개 응답엔 싣지 않는다
     logger.error(`[api] Unhandled error: ${e.message}`)
-    return err(res, 500, e.message)
+    return err(res, 500, 'Internal error')
   }
 }

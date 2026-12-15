@@ -9,6 +9,7 @@
 // 켜지면 밀린 음성을 따라잡는다.
 //
 // 실행: node src/local/tts-worker.js [--days=3] [--dry-run]
+//       node src/local/tts-worker.js --check-gpu   (GPU·메모리 측정값만 출력, 음성 생성 없음)
 
 import { spawn, execFileSync } from 'child_process'
 import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync } from 'fs'
@@ -26,6 +27,7 @@ const REPO_ROOT = join(__dirname, '..', '..')
 
 const days     = parseInt(process.argv.find(a => a.startsWith('--days='))?.split('=')[1] ?? '3', 10)
 const isDryRun = process.argv.includes('--dry-run')
+const isCheckGpu = process.argv.includes('--check-gpu')
 
 // VibeVoice 런타임 — 모델과 venv는 레포 밖(25_vibevoice)에 있으므로 env로 주입
 const VV = {
@@ -75,6 +77,99 @@ async function waitForOllamaIdle() {
   }
   logger.warn('[tts-worker] Ollama가 계속 사용 중 — 이번 회차 건너뜀 (다음 크론이 따라잡음)')
   return false
+}
+
+// GPU·메모리 조율 — VibeVoice는 약 13GB를 쓰므로 GPU를 계속 쓰는 앱이 옆에 있으면
+// 스왑 스래싱으로 30분 타임아웃이 난다(2026-12-15: 밤새 켜진 ELDO, GPU 28%).
+// 대기 시간·간격은 Ollama 설정을 그대로 쓴다.
+const GPU = {
+  busyPct:    parseInt(process.env.VIBEVOICE_GPU_BUSY_PCT ?? '20', 10),
+  minFreePct: parseInt(process.env.VIBEVOICE_MIN_FREE_PCT ?? '40', 10),  // 정상 회차는 시작 시 70% 이상
+  samples:    5,      // 순간값이 크게 튀므로(유휴 중에도 78% 관측) 중앙값을 쓴다
+  sampleMs:   2000,
+}
+
+/** GPU 사용률(%). 읽지 못하면 null. */
+function readGpuPct() {
+  try {
+    const out = execFileSync('/usr/sbin/ioreg', ['-r', '-d', '1', '-c', 'IOAccelerator'], { encoding: 'utf8', timeout: 5000 })
+    const m = out.match(/"Device Utilization %"=(\d+)/)
+    return m ? Number(m[1]) : null
+  } catch { return null }
+}
+
+/** 메모리 여유(%). 읽지 못하면 null. */
+function readFreePct() {
+  try {
+    const out = execFileSync('/usr/bin/memory_pressure', ['-Q'], { encoding: 'utf8', timeout: 5000 })
+    const m = out.match(/free percentage:\s*(\d+)%/)
+    return m ? Number(m[1]) : null
+  } catch { return null }
+}
+
+/** 프로세스별 누적 GPU 시간(ns). 두 시점의 차이로 '지금 GPU를 쓰는 앱'을 찾는다. */
+function readGpuTimes() {
+  const times = new Map()
+  try {
+    const out = execFileSync('/usr/sbin/ioreg', ['-r', '-l', '-w0', '-c', 'IOAccelerator'],
+      { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 * 1024 })
+    // 클라이언트 항목 하나에 creator와 AppUsage가 한 번씩 나온다 (순서는 보장되지 않음)
+    for (const block of out.split('+-o ')) {
+      const who = block.match(/"IOUserClientCreator" = "([^"]+)"/)?.[1]
+      if (!who) continue
+      const sum = [...block.matchAll(/"accumulatedGPUTime"=(\d+)/g)].reduce((a, m) => a + Number(m[1]), 0)
+      times.set(who, (times.get(who) ?? 0) + sum)
+    }
+  } catch { /* 안내용이라 실패해도 무시 */ }
+  return times
+}
+
+/** 메모리 상위 프로세스 이름 (알림 안내용) */
+function topMemory(n = 4) {
+  try {
+    const out = execFileSync('/bin/ps', ['-axo', 'rss=,comm='], { encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 })
+    return out.trim().split('\n')
+      .map(l => l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean)
+      .sort((a, b) => b[1] - a[1]).slice(0, n)
+      .map(m => `${m[2].split('/').pop()} ${Math.round(m[1] / 1024)}MB`)
+  } catch { return [] }
+}
+
+/** GPU·메모리 상태 측정. 측정 실패(null)는 '안 바쁨'으로 본다 — 점검 오류로 음성을 막지 않기 위함. */
+async function probeResources() {
+  const before = readGpuTimes()
+  const vals = []
+  for (let i = 0; i < GPU.samples; i++) {
+    if (i) await new Promise(r => setTimeout(r, GPU.sampleMs))
+    const v = readGpuPct()
+    if (v != null) vals.push(v)
+  }
+  const after   = readGpuTimes()
+  const gpuPct  = vals.length ? vals.sort((a, b) => a - b)[Math.floor(vals.length / 2)] : null
+  const freePct = readFreePct()
+  const topGpu  = [...after]
+    .map(([who, t]) => [who, t - (before.get(who) ?? t)])
+    .filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([who]) => who)
+  const busy = (gpuPct != null && gpuPct > GPU.busyPct) || (freePct != null && freePct < GPU.minFreePct)
+  return { busy, gpuPct, freePct, topGpu, topMem: topMemory() }
+}
+
+/** GPU·메모리에 여유가 생길 때까지 대기. 여유가 있으면 null, 끝내 없으면 마지막 측정값. */
+async function waitForResources() {
+  let r = await probeResources()
+  logger.info(`[tts-worker] GPU ${r.gpuPct ?? '?'}% / 메모리 여유 ${r.freePct ?? '?'}%`)
+  if (!r.busy) return null
+  logger.info(`[tts-worker] GPU·메모리 사용 중 — 최대 ${OLLAMA.waitMaxMs / 60000}분 대기 (GPU: ${r.topGpu.join(', ')})`)
+  const deadline = Date.now() + OLLAMA.waitMaxMs
+  while (Date.now() < deadline) {
+    await new Promise(res => setTimeout(res, OLLAMA.pollMs))
+    r = await probeResources()
+    if (!r.busy) {
+      logger.info(`[tts-worker] 여유 확인 — 진행 (GPU ${r.gpuPct ?? '?'}% / 메모리 여유 ${r.freePct ?? '?'}%)`)
+      return null
+    }
+  }
+  return r
 }
 
 const ENV_NAMES = { python: 'VIBEVOICE_PYTHON', model: 'VIBEVOICE_MODEL', voicesDir: 'VIBEVOICE_VOICES_DIR' }
@@ -208,10 +303,15 @@ function acquireLock() {
 }
 
 function releaseLock() {
+  if (isCheckGpu) return  // 측정만 할 때는 락을 잡지 않으므로, 실행 중인 워커의 락을 지우면 안 된다
   if (existsSync(LOCK)) { try { unlinkSync(LOCK) } catch { /* 무시 */ } }
 }
 
 async function main() {
+  if (isCheckGpu) {
+    console.log(JSON.stringify({ ...(await probeResources()), 기준: { busyPct: GPU.busyPct, minFreePct: GPU.minFreePct } }, null, 2))
+    return
+  }
   assertRuntime()
   if (!acquireLock()) {
     logger.info('[tts-worker] 다른 인스턴스가 실행 중 — 종료')
@@ -228,6 +328,21 @@ async function main() {
 
   // 처리할 게 있을 때만 Ollama 상태를 확인한다 (없으면 기다릴 이유가 없음)
   if (!(await waitForOllamaIdle())) return
+
+  // 30분 타임아웃까지 갈아대는 대신 이번 회차를 건너뛰고, 무엇을 닫으면 되는지 알린다
+  const blocked = await waitForResources()
+  if (blocked) {
+    const { gpuPct, freePct, topGpu, topMem } = blocked
+    logger.warn(`[tts-worker] GPU·메모리가 계속 사용 중 — 이번 회차 건너뜀 (GPU ${gpuPct ?? '?'}% / 메모리 여유 ${freePct ?? '?'}%)`)
+    const row = pending[pending.length - 1]
+    await sendFailureAlert({
+      userId: row.user_id, date: row.date,
+      errorMessage: `맥미니가 바빠 음성 생성을 건너뜀 (GPU ${gpuPct ?? '?'}%, 메모리 여유 ${freePct ?? '?'}%)\n` +
+        `GPU 사용 앱: ${topGpu.join(', ') || '확인 불가'}\n메모리 상위: ${topMem.join(', ') || '확인 불가'}\n` +
+        '위 앱을 닫으면 다음 예약 시각에 다시 시도합니다.',
+    }).catch(() => {})
+    return
+  }
 
   let ok = 0, fail = 0
   // 순차 처리 — 동시에 돌리면 모델이 여러 개 올라가 스왑이 터진다

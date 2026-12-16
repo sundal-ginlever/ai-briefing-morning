@@ -40,3 +40,16 @@ export function todayReadable(timezone = 'UTC') {
     })
   }
 }
+
+/**
+ * "YYYY-MM-DD" 날짜를 "April 24, 2025" 형식으로 바꾼다.
+ * 밀린 회차를 나중에 보낼 때 메일 날짜가 보내는 날이 아니라 그 회차의 날짜로 찍히게 하기 위함.
+ */
+export function readableFromSlug(slug) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(slug ?? ''))
+  if (!m) return String(slug ?? '')
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric',
+  }).format(d)
+}

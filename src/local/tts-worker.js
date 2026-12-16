@@ -5,8 +5,9 @@
 // 맥미니의 로컬 모델에 접근할 수 없다. 그래서 역할을 나눈다.
 //   Actions : 뉴스 선정 → 대본 생성 → DB 로그(audio_url=null) + MD 커밋
 //   맥미니   : audio_url이 빈 로그를 집어 → TTS → 업로드 → 이메일 → audio_url 갱신
-// DB를 큐로 쓰므로 맥미니가 꺼져 있어도 텍스트 브리핑은 정상 도착하고,
-// 켜지면 밀린 음성을 따라잡는다.
+// DB를 큐로 쓰므로 맥미니가 꺼져 있던 날도 켜지면 밀린 음성과 메일을 따라잡는다.
+// 주의: SKIP_AUDIO=true인 평시에는 Actions가 메일을 보내지 않는다. 맥미니가 꺼져 있거나
+// 이 워커가 돌지 않으면 그날은 메일도 알림도 없다(대본 MD 커밋만 남는다).
 //
 // 실행: node src/local/tts-worker.js [--days=3] [--dry-run]
 //       node src/local/tts-worker.js --check-gpu   (GPU·메모리 측정값만 출력, 음성 생성 없음)
@@ -19,8 +20,8 @@ import { config }           from '../../config/index.js'
 import { logger }           from '../utils/logger.js'
 import { saveAudio }        from '../providers/storage.js'
 import { sendBriefingEmail, sendFailureAlert } from '../providers/email.js'
-import { getPendingAudioLogs, updateLogAudio, getRecipientEmail } from '../providers/db.js'
-import { todayReadable }    from '../utils/date.js'
+import { getPendingAudioLogs, updateLogAudio, getRecipientEmail, getUnsentEmailLogs, markEmailSent } from '../providers/db.js'
+import { readableFromSlug } from '../utils/date.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
@@ -236,6 +237,51 @@ async function wavToMp3(wavPath) {
   return mp3Path
 }
 
+/**
+ * 브리핑 메일 발송 + 발송 표시.
+ * 메일 날짜는 보내는 날이 아니라 그 회차의 날짜(row.date)로 찍는다.
+ */
+async function deliverEmail(row) {
+  const userTag = row.user_id ? `[user:${row.user_id.slice(0, 8)}]` : '[default]'
+  const to = await getRecipientEmail(row.user_id) || config.email.to
+  if (!to) {
+    logger.warn(`${userTag} 수신 이메일을 찾을 수 없어 발송 생략`)
+    return
+  }
+
+  const headlines = Array.isArray(row.articles) ? row.articles.map(a => a.title).filter(Boolean) : []
+  await sendBriefingEmail({
+    audioUrl: row.audio_url, script: row.script, headlines,
+    date: readableFromSlug(row.date),
+    to,
+  })
+  await markEmailSent(row.id)
+}
+
+/**
+ * 음성은 올라갔는데 메일이 실패했던 회차를 다시 보낸다.
+ * 예전엔 audio_url을 먼저 채운 뒤 메일이 실패하면 그 행이 대기열에서 빠져 다시 보내지 않았다.
+ * GPU를 쓰지 않으므로 Ollama·리소스 확인 전에 처리한다.
+ */
+async function resendUnsentEmails() {
+  if (isDryRun) return
+  const unsent = await getUnsentEmailLogs(days)
+  if (unsent.length === 0) return
+  logger.info(`[tts-worker] 메일 재발송 대상 ${unsent.length}건`)
+  for (const row of unsent) {
+    try {
+      await deliverEmail(row)
+      logger.info(`[tts-worker] ${row.date} 메일 재발송 완료`)
+    } catch (err) {
+      logger.error(`[tts-worker] ${row.date} 메일 재발송 실패: ${err.message}`)
+      await sendFailureAlert({
+        userId: row.user_id, date: row.date,
+        errorMessage: `메일 재발송 실패: ${err.message}`,
+      }).catch(() => {})
+    }
+  }
+}
+
 async function processLog(row) {
   const userTag = row.user_id ? `[user:${row.user_id.slice(0, 8)}]` : '[default]'
   logger.info(`${userTag} ${row.date} 음성 생성 시작`)
@@ -266,18 +312,7 @@ async function processLog(row) {
     // 이메일 실패로 재실행되더라도 음성을 다시 만들지 않게 하기 위함(6~9분 낭비 방지).
     await updateLogAudio(row.id, audioUrl, 'vibevoice', Math.round(summary.duration_sec * 1000))
 
-    const to = await getRecipientEmail(row.user_id) || config.email.to
-    if (!to) {
-      logger.warn(`${userTag} 수신 이메일을 찾을 수 없어 발송 생략`)
-      return
-    }
-
-    const headlines = Array.isArray(row.articles) ? row.articles.map(a => a.title).filter(Boolean) : []
-    await sendBriefingEmail({
-      audioUrl, script: row.script, headlines,
-      date: todayReadable(process.env.TZ || 'Asia/Seoul'),
-      to,
-    })
+    await deliverEmail({ ...row, audio_url: audioUrl })
     logger.info(`${userTag} ${row.date} 완료`)
   } finally {
     for (const p of [scriptPath, wavPath, mp3Path]) {
@@ -317,6 +352,8 @@ async function main() {
     logger.info('[tts-worker] 다른 인스턴스가 실행 중 — 종료')
     return
   }
+  await resendUnsentEmails()
+
   logger.info(`[tts-worker] 대기중인 브리핑 조회 (최근 ${days}일)`)
 
   const pending = await getPendingAudioLogs(days)

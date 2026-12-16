@@ -11,7 +11,7 @@ import { generateScript }      from '../providers/llm.js'
 import { synthesizeSpeech }    from '../providers/tts.js'
 import { saveAudio }           from '../providers/storage.js'
 import { sendBriefingEmail, sendFailureAlert } from '../providers/email.js'
-import { saveBriefingLog }     from '../providers/db.js'
+import { saveBriefingLog, markEmailSent } from '../providers/db.js'
 import { logger }              from '../utils/logger.js'
 import { todaySlug, todayReadable } from '../utils/date.js'
 import {
@@ -113,11 +113,26 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
   // Step 6
   logger.info(`${userTag} [6/8] Saving log`)
   const durationMs = Date.now() - startTime
-  await saveBriefingLog({ userId, date, script, audioUrl, articles,
+  // 저장 실패는 예외로 올라가 실패 알림이 나간다 (예전엔 경고만 남기고 성공 처리돼
+  // 대본만 있고 음성·메일·알림이 모두 없는 날이 생길 수 있었다).
+  const saved = await saveBriefingLog({ userId, date, script, audioUrl, articles,
     llmProvider: override.llm?.provider ?? config.llm.provider,
     // skipAudio면 아직 합성 전이므로 실제 제공자는 워커가 채운다
     ttsProvider: skipAudio ? 'pending' : (override.tts?.provider ?? config.tts.provider),
     durationMs })
+
+  // 다른 실행(예: 재트리거와 예약 실행이 겹친 경우)이 먼저 저장했다면
+  // DB·메일과 어긋나지 않도록 MD를 덮어쓰지 않고 끝낸다.
+  if (saved?.duplicate) {
+    logger.info(`${userTag} ${date} 로그가 이미 있어 MD 저장을 건너뜀`)
+    return { userId, articles, duplicate: true }
+  }
+
+  // 긴급 경로(SKIP_AUDIO=false)에선 여기서 이미 메일을 보냈으므로
+  // 맥미니 워커가 다시 보내지 않게 발송 표시를 남긴다.
+  if (!skipAudio && saved?.id) {
+    await markEmailSent(saved.id).catch(e => logger.warn(`${userTag} markEmailSent 실패: ${e.message}`))
+  }
 
   // Step 7: GitHub 동기화를 위한 로컬 MD 저장 (옵시디언 연동용)
   logger.info(`${userTag} [7/8] Saving MD locally for GitHub Sync`)

@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)briefings'",
   "builds": [
     { "src": "src/index.js", "use": "@vercel/node" }
   ],

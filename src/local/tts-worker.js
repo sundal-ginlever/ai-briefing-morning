@@ -243,6 +243,12 @@ async function wavToMp3(wavPath) {
  */
 async function deliverEmail(row) {
   const userTag = row.user_id ? `[user:${row.user_id.slice(0, 8)}]` : '[default]'
+  if (!config.email.briefingEnabled) {
+    // 브리핑 메일을 끈 상태: 처리된 것으로 표시해 두어야 나중에 다시 켰을 때 밀린 메일이 쏟아지지 않는다
+    logger.info(`${userTag} ${row.date} BRIEFING_EMAIL=off — 메일 생략 (팟캐스트 피드로만 제공)`)
+    await markEmailSent(row.id)
+    return
+  }
   const to = await getRecipientEmail(row.user_id) || config.email.to
   if (!to) {
     logger.warn(`${userTag} 수신 이메일을 찾을 수 없어 발송 생략`)

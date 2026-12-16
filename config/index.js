@@ -90,6 +90,9 @@ export const config = {
     },
     to:   optional('EMAIL_TO'),
     from: optional('EMAIL_FROM'),
+    // 브리핑 메일만 끄는 스위치. 'off'면 브리핑 메일은 보내지 않고 실패 알림만 보낸다.
+    // (EMAIL_PROVIDER=none은 실패 알림까지 꺼 버리므로, 팟캐스트로만 들을 땐 이걸 쓴다)
+    briefingEnabled: optional('BRIEFING_EMAIL', 'on').trim().toLowerCase() !== 'off',
   },
   briefing: {
     language:       optional('BRIEFING_LANGUAGE',       'English'),

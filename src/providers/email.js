@@ -17,6 +17,10 @@ export async function sendBriefingEmail({ audioUrl, script, headlines, date, to 
     logger.info('[email] provider=none, skipping delivery')
     return
   }
+  if (!config.email.briefingEnabled) {
+    logger.info('[email] BRIEFING_EMAIL=off, skipping briefing email (failure alerts stay on)')
+    return
+  }
 
   logger.info(`[email] sending to ${to ?? config.email.to}...`)
 

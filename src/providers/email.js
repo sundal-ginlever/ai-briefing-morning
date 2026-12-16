@@ -92,14 +92,24 @@ function withDownloadParam(url) {
   return `${url}${url.includes('?') ? '&' : '?'}download=`
 }
 
+/** HTML 본문에 넣는 값은 이스케이프한다 (뉴스 제목·LLM 대본에 <, & 등이 섞일 수 있음) */
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function buildEmailHTML({ audioUrl, script, headlines, date }) {
   const headlineItems = headlines
-    .map(h => `<li style="margin-bottom:6px">${h}</li>`)
+    .map(h => `<li style="margin-bottom:6px">${escapeHtml(h)}</li>`)
     .join('')
 
   const audioSection = audioUrl && !audioUrl.startsWith('file://')
     ? `<div style="margin:24px 0;text-align:center">
-        <a href="${withDownloadParam(audioUrl)}"
+        <a href="${escapeHtml(withDownloadParam(audioUrl))}"
            style="background:#0f172a;color:#fff;padding:14px 32px;
                   border-radius:8px;text-decoration:none;font-size:16px;
                   font-weight:600;display:inline-block;box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1)">
@@ -119,7 +129,7 @@ function buildEmailHTML({ audioUrl, script, headlines, date }) {
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
              max-width:600px;margin:0 auto;padding:24px;color:#1a1a1a">
   <h1 style="font-size:22px;margin-bottom:4px">☀️ Morning Briefing</h1>
-  <p style="color:#888;margin-top:0">${date}</p>
+  <p style="color:#888;margin-top:0">${escapeHtml(date)}</p>
   <hr style="border:none;border-top:1px solid #eee;margin:20px 0">
 
   <h2 style="font-size:16px">Today's Stories</h2>
@@ -133,7 +143,7 @@ function buildEmailHTML({ audioUrl, script, headlines, date }) {
     </summary>
     <p style="white-space:pre-wrap;font-size:14px;line-height:1.8;
               color:#333;background:#f9f9f9;padding:16px;border-radius:8px;
-              margin-top:12px">${script}</p>
+              margin-top:12px">${escapeHtml(script)}</p>
   </details>
 
   <p style="color:#ccc;font-size:12px;margin-top:32px">

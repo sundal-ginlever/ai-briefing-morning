@@ -36,12 +36,18 @@ export async function saveBriefingLog(record) {
   }).select('id').single()
 
   if (error) {
-    logger.warn(`[db] Failed to save log: ${error.message}`)
-    return null
+    // 같은 사용자·날짜 행이 이미 있으면(유니크 인덱스 위반) 다른 실행이 먼저 끝낸 것이다.
+    // 호출자가 MD를 덮어쓰지 않도록 중복임을 알려 준다.
+    if (error.code === '23505') {
+      logger.info(`[db] Log already exists for ${record.date} — skipping duplicate`)
+      return { duplicate: true }
+    }
+    // 그 밖의 실패는 조용히 넘기면 안 된다: 행이 없으면 맥미니 워커가 음성·메일을 만들지 않는다.
+    throw new Error(`saveBriefingLog failed: ${error.message}`)
   }
 
   logger.info(`[db] Log saved id=${data.id}`)
-  return data.id
+  return { id: data.id }
 }
 
 // ─── 로컬 TTS 큐 (맥미니 워커용) ──────────────────────────────────────────────
@@ -109,6 +115,56 @@ export async function updateLogAudio(logId, audioUrl, ttsProvider = 'vibevoice',
 
   if (error) throw new Error(`updateLogAudio failed: ${error.message}`)
   logger.info(`[db] audio_url 갱신 id=${logId}`)
+}
+
+// email_sent_at 열은 migrations/010에서 추가된다. 마이그레이션 전에는 열이 없으므로
+// 해당 오류(42703, undefined column)는 경고만 남기고 기존 동작을 유지한다.
+const UNDEFINED_COLUMN = '42703'
+
+/**
+ * 음성은 있는데 메일이 아직 안 나간 로그 조회 (메일 재시도용, 오래된 것부터).
+ * @param {number} days 며칠 전까지 볼지
+ */
+export async function getUnsentEmailLogs(days = 3) {
+  const supabase = await getClient()
+  if (!supabase) throw new Error('Supabase not configured')
+
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const { data, error } = await supabase
+    .from('a_briefing_logs')
+    .select('id, user_id, date, script, articles, audio_url')
+    .not('audio_url', 'is', null)
+    .is('email_sent_at', null)
+    .gte('date', since)
+    .order('date', { ascending: true })
+
+  if (error) {
+    if (error.code === UNDEFINED_COLUMN) {
+      logger.warn('[db] email_sent_at 열이 없어 메일 재시도를 건너뜀 (migrations/010 적용 필요)')
+      return []
+    }
+    throw new Error(`getUnsentEmailLogs failed: ${error.message}`)
+  }
+  return data ?? []
+}
+
+/** 메일 발송 완료 표시. 열이 아직 없으면 경고만 남긴다. */
+export async function markEmailSent(logId) {
+  const supabase = await getClient()
+  if (!supabase || !logId) return
+
+  const { error } = await supabase
+    .from('a_briefing_logs')
+    .update({ email_sent_at: new Date().toISOString() })
+    .eq('id', logId)
+
+  if (error) {
+    if (error.code === UNDEFINED_COLUMN) {
+      logger.warn('[db] email_sent_at 열이 없어 발송 표시를 건너뜀 (migrations/010 적용 필요)')
+      return
+    }
+    throw new Error(`markEmailSent failed: ${error.message}`)
+  }
 }
 
 /** 수신 이메일 결정 — delivery_email 우선, 없으면 계정 이메일. */

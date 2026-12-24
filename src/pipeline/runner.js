@@ -113,11 +113,19 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
   // Step 6
   logger.info(`${userTag} [6/8] Saving log`)
   const durationMs = Date.now() - startTime
-  await saveBriefingLog({ userId, date, script, audioUrl, articles,
+  // 저장 실패는 예외로 올라가 알림·실패 종료로 이어진다. MD보다 먼저 저장해야
+  // '대본 파일만 있고 음성·메일은 없는 날'이 생기지 않는다.
+  const saved = await saveBriefingLog({ userId, date, script, audioUrl, articles,
     llmProvider: override.llm?.provider ?? config.llm.provider,
     // skipAudio면 아직 합성 전이므로 실제 제공자는 워커가 채운다
     ttsProvider: skipAudio ? 'pending' : (override.tts?.provider ?? config.tts.provider),
     durationMs })
+
+  if (saved?.duplicate) {
+    // 먼저 끝난 실행의 대본이 DB·메일에 쓰이므로 MD를 덮어쓰지 않는다
+    logger.info(`${userTag} ${date} 이미 처리됨 — MD 저장 없이 종료`)
+    return { userId, articles, duplicate: true }
+  }
 
   // Step 7: GitHub 동기화를 위한 로컬 MD 저장 (옵시디언 연동용)
   logger.info(`${userTag} [7/8] Saving MD locally for GitHub Sync`)
@@ -199,17 +207,18 @@ export async function runScheduledUsers() {
   try {
     candidates = await getActiveUsersToProcess()
   } catch (err) {
-    logger.error(`[scheduler] Failed to get candidates from DB: ${err.message}`)
-    return
+    // 여기서 조용히 끝내면 그날 브리핑이 알림 없이 빠진다 → CLI의 FATAL 처리(알림·종료코드 1)로 넘긴다
+    throw new Error(`Failed to get candidates from DB: ${err.message}`)
   }
 
   if (!candidates || candidates.length === 0) {
     logger.info(`[scheduler] No active scheduled users found.`)
-    return
+    return { ok: 0, fail: 0 }
   }
 
   // 2) 조건 필터링: (1) 지연 허용 범위 내인가? (2) 오늘 이미 받았는가?
   const usersToRun = []
+  const checkFailures = []  // 조회 실패한 사용자 — 나머지 사용자는 계속 진행한다
   for (const row of candidates) {
     const userId = row.a_user_profiles.id
     const userTz = row.timezone || 'Asia/Seoul'
@@ -219,7 +228,13 @@ export async function runScheduledUsers() {
     const diffHours = (hourUtc - row.schedule_hour_utc + 24) % 24
 
     if (diffHours >= 0 && diffHours <= CATCHUP_HOURS) {
-      const alreadyDone = await hasLogForDate(userId, date)
+      let alreadyDone
+      try {
+        alreadyDone = await hasLogForDate(userId, date)
+      } catch (err) {
+        checkFailures.push({ userId, message: err.message })
+        continue
+      }
       if (!alreadyDone) {
         usersToRun.push({ ...row, calculatedDate: date })
       } else {
@@ -231,9 +246,9 @@ export async function runScheduledUsers() {
     }
   }
 
-  if (usersToRun.length === 0) {
+  if (usersToRun.length === 0 && checkFailures.length === 0) {
     logger.info(`[scheduler] All candidates already processed.`)
-    return
+    return { ok: 0, fail: 0 }
   }
 
   logger.info(`[scheduler] Running ${usersToRun.length} user(s) pending for their respective dates`)
@@ -254,21 +269,25 @@ export async function runScheduledUsers() {
   const results = await runWithConcurrency(tasks, MAX_CONCURRENCY)
 
   // 결과 집계
+  const failures = [
+    ...checkFailures,
+    ...results.flatMap((r, i) => r.status === 'rejected'
+      ? [{ userId: usersToRun[i].a_user_profiles.id, message: r.reason?.message || String(r.reason) }]
+      : []),
+  ]
   const ok   = results.filter(r => r.status === 'fulfilled').length
-  const fail = results.filter(r => r.status === 'rejected').length
+  const fail = failures.length
 
   // 실패한 유저 상세 로깅 + 알림
   const alertDate = new Date().toISOString().slice(0, 10)
-  await Promise.allSettled(results.map((r, i) => {
-    if (r.status !== 'rejected') return Promise.resolve()
-    const profile = usersToRun[i].a_user_profiles
-    const errMsg  = r.reason?.message || String(r.reason)
-    logger.error(`[scheduler] Failed userId=${profile.id}: ${errMsg}`)
-    return sendFailureAlert({ userId: profile.id, errorMessage: errMsg, date: alertDate })
+  await Promise.allSettled(failures.map(({ userId, message }) => {
+    logger.error(`[scheduler] Failed userId=${userId}: ${message}`)
+    return sendFailureAlert({ userId, errorMessage: message, date: alertDate })
   }))
 
   const totalDuration = ((Date.now() - schedulerStart) / 1000).toFixed(1)
   logger.info(`[scheduler] ok=${ok} fail=${fail} | total=${totalDuration}s`)
+  return { ok, fail }
 }
 
 // ─── CLI ─────────────────────────────────────────────────────────────────────
@@ -281,7 +300,9 @@ if (process.argv[1].endsWith('runner.js')) {
     } else if (isDryRun) {
       await runPipeline()
     } else {
-      await runScheduledUsers()
+      // 사용자별 알림은 이미 나갔다. Actions 실행도 실패로 보이게 종료코드만 1로 둔다.
+      const { fail } = await runScheduledUsers()
+      if (fail > 0) process.exit(1)
     }
   }
   run().then(() => process.exit(0)).catch(async err => {

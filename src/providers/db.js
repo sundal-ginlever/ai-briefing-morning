@@ -36,12 +36,18 @@ export async function saveBriefingLog(record) {
   }).select('id').single()
 
   if (error) {
-    logger.warn(`[db] Failed to save log: ${error.message}`)
-    return null
+    // 23505 = (user_id, date) 유니크 위반. 겹친 다른 실행이 먼저 저장한 것이므로 실패가 아니다.
+    if (error.code === '23505') {
+      logger.info(`[db] ${record.date} 로그가 이미 있음 — 저장 생략`)
+      return { duplicate: true }
+    }
+    // 그 밖의 실패는 반드시 드러낸다. 행이 없으면 맥미니 워커가 집을 게 없어
+    // 음성·메일이 모두 빠지는데, 예전엔 경고만 남기고 성공으로 끝났다.
+    throw new Error(`saveBriefingLog failed: ${error.message}`)
   }
 
   logger.info(`[db] Log saved id=${data.id}`)
-  return data.id
+  return { id: data.id }
 }
 
 // ─── 로컬 TTS 큐 (맥미니 워커용) ──────────────────────────────────────────────

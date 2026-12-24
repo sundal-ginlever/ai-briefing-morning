@@ -1,0 +1,55 @@
+# .github/workflows/check-delivery.yml
+#
+# 매일 09:10 KST에 오늘 음성이 만들어졌는지 확인하고, 없으면 실패 알림 메일을 보낸다.
+# 맥미니(tts-worker)의 마지막 회차가 08:00 KST라 그 뒤에 본다. 맥미니가 꺼져 있어도
+# 알림이 오게 하려고 GitHub에서 돌린다. 예약 실행이 늦어져도 KST 자정 전이면 결과는 같다.
+
+name: Check Briefing Delivery
+
+on:
+  schedule:
+    - cron: '10 0 * * *'   # 00:10 UTC = 09:10 KST
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run — 상태만 출력하고 알림 메일은 보내지 않음'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check today's briefing
+        env:
+          SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          EMAIL_PROVIDER:       smtp
+          SMTP_USER:            ${{ secrets.SMTP_USER }}
+          SMTP_PASS:            ${{ secrets.SMTP_PASS }}
+          EMAIL_FROM:           ${{ secrets.EMAIL_FROM }}
+          INPUT_DRY_RUN:        ${{ github.event.inputs.dry_run }}
+        run: |
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            node src/pipeline/check-delivery.js --dry-run
+          else
+            node src/pipeline/check-delivery.js
+          fi

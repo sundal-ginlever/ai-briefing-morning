@@ -117,6 +117,23 @@ export async function updateLogAudio(logId, audioUrl, ttsProvider = 'vibevoice',
   logger.info(`[db] audio_url 갱신 id=${logId}`)
 }
 
+/** 특정 사용자·날짜 회차의 상태: 'missing'(행 없음) | 'pending'(음성 없음) | 'done'. */
+export async function getAudioStatus(userId, date) {
+  const supabase = await getClient()
+  if (!supabase) throw new Error('Supabase not configured')
+
+  const { data, error } = await supabase
+    .from('a_briefing_logs')
+    .select('audio_url')
+    .eq('user_id', userId)
+    .eq('date', date)
+    .maybeSingle()
+
+  if (error) throw new Error(`getAudioStatus failed: ${error.message}`)
+  if (!data) return 'missing'
+  return data.audio_url ? 'done' : 'pending'
+}
+
 /** 로그 한 건 조회 (메일 재시도용). 없으면 null. */
 export async function getLogById(logId) {
   const supabase = await getClient()

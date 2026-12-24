@@ -117,6 +117,21 @@ export async function updateLogAudio(logId, audioUrl, ttsProvider = 'vibevoice',
   logger.info(`[db] audio_url 갱신 id=${logId}`)
 }
 
+/** 로그 한 건 조회 (메일 재시도용). 없으면 null. */
+export async function getLogById(logId) {
+  const supabase = await getClient()
+  if (!supabase) throw new Error('Supabase not configured')
+
+  const { data, error } = await supabase
+    .from('a_briefing_logs')
+    .select('id, user_id, date, script, articles, audio_url')
+    .eq('id', logId)
+    .maybeSingle()
+
+  if (error) throw new Error(`getLogById failed: ${error.message}`)
+  return data
+}
+
 /** 수신 이메일 결정 — delivery_email 우선, 없으면 계정 이메일. */
 export async function getRecipientEmail(userId) {
   const supabase = await getClient()

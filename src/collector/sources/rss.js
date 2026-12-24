@@ -47,7 +47,7 @@ export async function collectFromGoogleNewsKeywords(keywords, perKeyword = 10) {
           source_name:  `Google News: ${kw}`,
           source_type:  'google-news-search',
           url:          item.link,
-          published_at: item.pubDate ? new Date(item.pubDate).toISOString() : new Date().toISOString(),
+          published_at: toIsoDate(item.pubDate),
           categories:   [],
           keywords:     [kw],
           language:     'en',
@@ -80,7 +80,7 @@ export async function collectFromRSS(feeds = DEFAULT_FEEDS) {
         source_name:  feed.name,
         source_type:  feed.type,
         url:          item.link,
-        published_at: item.pubDate ? new Date(item.pubDate).toISOString() : new Date().toISOString(),
+        published_at: toIsoDate(item.pubDate),
         categories:   feed.categories || [],
         language:     'en'
       }))
@@ -93,7 +93,32 @@ export async function collectFromRSS(feeds = DEFAULT_FEEDS) {
   return allArticles
 }
 
-function parseRSSItems(xml) {
+/** pubDate → ISO. 날짜가 이상한 기사 하나가 피드 전체를 버리지 않도록 수집 시각으로 대신한다. */
+function toIsoDate(pubDate) {
+  const d = new Date(pubDate || Date.now())
+  return (Number.isNaN(d.getTime()) ? new Date() : d).toISOString()
+}
+
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+
+/** XML/HTML 엔티티를 한 단계만 푼다. 모르는 엔티티는 그대로 둔다. */
+function decodeEntities(text) {
+  return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (whole, hex, dec, name) => {
+    if (name) return Object.hasOwn(NAMED_ENTITIES, name.toLowerCase()) ? NAMED_ENTITIES[name.toLowerCase()] : whole
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10)
+    return code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : whole
+  })
+}
+
+/**
+ * RSS description은 대개 HTML 조각이다(구글 뉴스는 긴 링크 태그가 대부분).
+ * 태그와 URL이 LLM 프롬프트와 키워드 매칭에 섞이지 않게 글자만 남긴다.
+ */
+function htmlToText(html) {
+  return decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
+}
+
+export function parseRSSItems(xml) {
   const items = []
   const itemRegex = /<item>([\s\S]*?)<\/item>/g
   let match
@@ -102,7 +127,7 @@ function parseRSSItems(xml) {
     items.push({
       title:       extractTag(block, 'title'),
       link:        extractTag(block, 'link'),
-      description: extractTag(block, 'description'),
+      description: htmlToText(extractTag(block, 'description')),
       pubDate:     extractTag(block, 'pubDate'),
     })
   }
@@ -113,5 +138,6 @@ function extractTag(block, tag) {
   // CDATA와 일반 태그 모두 대응
   const m = block.match(new RegExp(`<${tag}>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([\\s\\S]*?))<\\/${tag}>`))
   if (!m) return ''
-  return (m[1] ?? m[2] ?? '').trim()
+  // CDATA 안은 이미 원문이므로 일반 태그 값만 푼다
+  return (m[1] ?? decodeEntities(m[2] ?? '')).trim()
 }

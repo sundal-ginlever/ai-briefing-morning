@@ -1,7 +1,8 @@
 # .github/workflows/daily-briefing.yml
 #
-# 매 정시마다 실행 → runner.js 내부에서 schedule_hour_utc가 일치하는 사용자만 처리.
-# 사용자별로 원하는 시각을 대시보드에서 설정 가능.
+# 2시간마다(매 짝수 UTC 시각 30분) 실행 → 뉴스를 수집하고, runner.js가 예약 시각
+# (schedule_hour_utc)부터 6시간 안이고 오늘 대본이 아직 없는 사용자만 처리한다.
+# GitHub 예약 실행은 자주 늦거나 빠지므로 맥미니가 04:00 KST에 확인해 다시 돌린다.
 #
 # KST 기준 예시:
 #   06:00 KST = 21:00 UTC (전날)
@@ -24,6 +25,12 @@ on:
         description: '특정 사용자만 실행 (UUID, 비워두면 전체 스케줄)'
         type: string
         default: ''
+
+# 예약 실행과 맥미니의 재트리거(workflow_dispatch)가 겹치면 대본을 두 번 만들게 된다.
+# 한 번에 하나만 돌리고, 나중 것은 취소하지 않고 기다리게 한다.
+concurrency:
+  group: daily-briefing
+  cancel-in-progress: false
 
 jobs:
   run:
@@ -62,6 +69,7 @@ jobs:
         run: node src/collector/collect.js
 
       - name: Run pipeline
+        id: pipeline
         env:
           # ── 필수 Secrets (GitHub repo → Settings → Secrets) ──────────────
           NEWS_API_KEY:          ${{ secrets.NEWS_API_KEY }}
@@ -113,13 +121,17 @@ jobs:
             node src/pipeline/runner.js
           fi
 
+      # 한 사용자가 실패해 파이프라인이 실패로 끝나도, 성공한 사용자의 대본은 커밋한다.
       - name: Commit and push briefing
+        if: ${{ !cancelled() && steps.pipeline.outcome != 'skipped' }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add briefings/
           if ! git diff-index --quiet HEAD; then
             git commit -m "docs(briefing): Add daily AI briefing [skip ci]"
+            # 도는 사이(또는 대기하는 사이) main에 들어온 커밋 위로 올린다. 충돌하면 실패로 끝난다.
+            git pull --rebase origin "$GITHUB_REF_NAME"
             git push
           else
             echo "No changes to commit"

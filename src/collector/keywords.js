@@ -15,10 +15,13 @@ export const KEYWORD_RULES = {
   // 공항 코드 KTVL, 지역 방송(TVL), 해운사 TVL, Capita TVL 등과 겹친다.
   // 실제 오매칭: 2026-12-24 "Ripon trio takes TVL 'Most Outstanding' awards"(Manteca Bulletin),
   //            2026-12-25 "Orestimba boys' soccer ... TVL home opener"(Westside Connect),
-  //            그 밖에 2026-08~12 슬롯[defi] 선택 69건 중 17건이 고교 스포츠·지역 방송 기사였다.
+  //            그 밖에 2026-08~12 슬롯[defi] 선택 69건 중 18건이 고교 스포츠·지역 방송 등 무관한 기사였다.
   // DeFi 문맥(DeFi/crypto/프로토콜·체인·스테이블코인·토큰 이름)이 함께 있을 때만 TVL로 인정한다.
+  // 스포츠 기사에도 흔한 말은 문맥으로 쓰지 않는다: deficit·defiance(defi*), yielded(yield*),
+  // spark, blast, 인명 Sol, 4월 약자 Apr. NEAR도 일반 단어 near와 구분되지 않아 넣지 않고,
+  // 대신 TVL에 붙은 달러 금액("TVL Drops to $191M", "$120M TVL")을 문맥으로 인정한다.
   tvl: {
-    context: /\b(?:defi\w*|crypto\w*|blockchain|on-?chain|protocols?|staking|staked|yield\w*|liquidity|lending|borrow\w*|deposits?|inflows?|stablecoins?|tokens?|tokeni[sz]ed|rwas?|ethereum|ether|eth|bitcoin|btc|dogecoin|solana|sol|sui|tron|trx|bnb|usdc|usdt0?|usds|usde|stusdt|aave|lido|ondo|uniswap|pancakeswap|sunswap|sushiswap|jupiter|kamino|eigenlayer|pendle|hyperliquid|meteora|monad|starknet|blast|spark|binance|coinbase|morpho|convex|ethena|bittensor|maple finance|robinhood chain|bnb chain|layer-?[12]s?|l2s?|validators?|dex(?:es)?|dapps?|smart contracts?|wallets?|collateral|apy|apr|fdv|perpetuals?|total value locked|locked value)\b/i,
+    context: /\b(?:defi|defillama|the defiant|crypto\w*|blockchain|on-?chain|protocols?|staking|staked|yields?|liquidity|lending|borrow\w*|deposits?|inflows?|stablecoins?|tokens?|tokeni[sz]ed|rwas?|ethereum|ether|eth|bitcoin|btc|dogecoin|solana|sui|tron|trx|bnb|usdc|usdt0?|usds|usde|stusdt|aave|lido|ondo|uniswap|pancakeswap|sunswap|sushiswap|jupiter|kamino|eigenlayer|pendle|hyperliquid|meteora|monad|starknet|binance|coinbase|morpho|convex|ethena|bittensor|maple finance|robinhood chain|bnb chain|layer-?[12]s?|l2s?|validators?|dex(?:es)?|dapps?|smart contracts?|wallets?|collateral|apy|fdv|perpetuals?|total value locked|locked value)\b|\$\d[\d.,]*\s?(?:[kmbt]|million|billion|trillion)\s+(?:in\s+)?TVL\b|\bTVL\s+(?:\w+\s+){0,2}\$\d[\d.,]*\s?(?:[kmbt]|million|billion|trillion)\b/i,
     // Google News "q=TVL" 상위 10건 중 절반 가까이가 고교 스포츠·공항 코드 기사라
     // 정작 DeFi TVL 기사가 밀렸다. 문맥 검색어로 좁히면 상위 10건이 모두 DeFi TVL 기사다.
     search: 'TVL (DeFi OR crypto OR blockchain OR "total value locked")',

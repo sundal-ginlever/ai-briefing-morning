@@ -49,9 +49,26 @@ test('정상 DeFi TVL 기사는 계속 매칭된다', () => {
   }
 })
 
+test('스포츠 기사에 흔한 단어는 DeFi 문맥으로 보지 않는다', () => {
+  for (const title of [
+    'Hilmar erases halftime deficit to win TVL opener',
+    'Ripon defense yielded just six points in TVL play',
+    'Bench provides spark in TVL win',
+    'Walk-off blast lifts Orestimba to TVL title',
+    'Sol Garcia scores 20 in TVL basketball',
+    'TVL standings, Apr 12',
+    'Hilmar near TVL title after road win',
+  ]) assert.equal(keywordMatches(title, 'TVL'), false, title)
+})
+
+test('TVL에 붙은 달러 금액은 DeFi 문맥으로 인정한다 (NEAR 등 일반 단어와 겹치는 체인)', () => {
+  assert.equal(keywordMatches('NEAR TVL Drops to $191M Amid 10% Price Decline - KuCoin', 'TVL'), true)
+  assert.equal(keywordMatches('XYZ reaches $1.3 billion in TVL', 'TVL'), true)
+})
+
 test('문맥 단어는 설명(description)에 있어도 인정한다', () => {
   const article = {
-    title: 'XYZ TVL falls to $1.2B',
+    title: 'XYZ TVL falls sharply',
     description: 'The decentralized lending platform lost deposits this week.',
   }
   assert.equal(keywordMatches(article.title, 'TVL'), false)

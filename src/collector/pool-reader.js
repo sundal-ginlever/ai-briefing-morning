@@ -1,6 +1,7 @@
 // src/collector/pool-reader.js
 import { config } from '../../config/index.js'
 import { logger } from '../utils/logger.js'
+import { keywordMatches, matchedKeywords } from './keywords.js'
 
 async function getClient() {
   if (!config.supabase.url || !config.supabase.serviceKey) return null
@@ -8,21 +9,6 @@ async function getClient() {
   return createClient(config.supabase.url, config.supabase.serviceKey, {
     auth: { persistSession: false },
   })
-}
-
-/**
- * 단어 경계(\b) 기준 매칭. 대소문자 무시.
- * 'AI'가 'brain'/'Cain'/'again' 등에 부분 매칭되던 문제를 방지한다.
- */
-function wordBoundaryMatch(text, keyword) {
-  const esc = String(keyword).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`\\b${esc}\\b`, 'i').test(text)
-}
-
-/** 기사(제목+설명)에서 단어경계로 매칭되는 키워드 목록 */
-function matchedKeywords(article, keywords) {
-  const text = `${article.title || ''} ${article.description || ''}`
-  return keywords.filter(k => wordBoundaryMatch(text, k))
 }
 
 /** Fisher-Yates 셔플 (원본 배열 불변) */
@@ -53,7 +39,7 @@ const SLOTS = [
 
 /**
  * news pool에서 최근 24시간 기사를 가져와 선정.
- *  - 키워드 매칭: 단어경계 기준 (부분문자열 오매칭 방지)
+ *  - 키워드 매칭: 단어경계 기준 (부분문자열 오매칭 방지) + 문맥이 필요한 키워드는 keywords.js 규칙 적용
  *  - 편성: 고정 5슬롯(SLOTS) — 슬롯별 규칙(고정/랜덤/우선순위)대로 후보를 골라 매칭
  *  - 부족분: AI 큐레이션 폴백
  * 반환: { articles, report }
@@ -109,10 +95,10 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
   const pool = (rawPool || []).filter(a => a.url && !usedSet.has(a.url))
   report.poolTotal = (rawPool || []).length
 
-  // 키워드별 분포 (단어경계 기준)
+  // 키워드별 분포 (단어경계 + 문맥 규칙 기준)
   for (const k of safeKeywords) {
     report.keywordDistribution[k] = pool.filter(a =>
-      wordBoundaryMatch(`${a.title || ''} ${a.description || ''}`, k)
+      keywordMatches(`${a.title || ''} ${a.description || ''}`, k)
     ).length
   }
 
@@ -129,7 +115,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
     let picked = null, pickedKw = null
     for (const kw of order) {
       const match = pool.find(a =>
-        !selectedUrls.has(a.url) && wordBoundaryMatch(`${a.title || ''} ${a.description || ''}`, kw)
+        !selectedUrls.has(a.url) && keywordMatches(`${a.title || ''} ${a.description || ''}`, kw)
       )
       if (match) { picked = match; pickedKw = kw; break }
     }

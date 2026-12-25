@@ -1,5 +1,6 @@
 // src/collector/sources/rss.js
 import { logger } from '../../utils/logger.js'
+import { keywordSearchQuery } from '../keywords.js'
 
 const DEFAULT_FEEDS = [
   {
@@ -27,13 +28,14 @@ const GOOGLE_NEWS_SEARCH = 'https://news.google.com/rss/search'
 /**
  * Google News RSS 키워드 검색. 키워드별로 따로 검색해 고르게 수집.
  * RSS라 무료·무제한(NewsAPI 쿼터와 무관) → 매 수집마다 호출 가능.
+ * 오매칭되는 약어(TVL 등)는 keywords.js 규칙의 문맥 검색어로 좁혀 검색한다.
  */
 export async function collectFromGoogleNewsKeywords(keywords, perKeyword = 10) {
   if (!keywords || keywords.length === 0) return []
 
   const all = []
   for (const kw of keywords) {
-    const url = `${GOOGLE_NEWS_SEARCH}?q=${encodeURIComponent(kw)}&hl=en-US&gl=US&ceid=US:en`
+    const url = `${GOOGLE_NEWS_SEARCH}?q=${encodeURIComponent(keywordSearchQuery(kw))}&hl=en-US&gl=US&ceid=US:en`
     try {
       logger.info(`[collector:gnews] Searching keyword="${kw}"`)
       const res = await fetch(url)

@@ -1,7 +1,7 @@
 // src/collector/pool-reader.js
 import { config } from '../../config/index.js'
 import { logger } from '../utils/logger.js'
-import { keywordMatches, matchedKeywords } from './keywords.js'
+import { articleMatches, matchedKeywords } from './keywords.js'
 
 /** 선정 시각 기준으로 발행 후 이 일수를 넘긴 기사는 뒤로 미룬다. */
 export const MAX_ARTICLE_AGE_DAYS = 3
@@ -60,7 +60,8 @@ const SLOTS = [
 
 /**
  * news pool에서 최근 24시간 기사를 가져와 선정.
- *  - 키워드 매칭: 단어경계 기준 (부분문자열 오매칭 방지) + 문맥이 필요한 키워드는 keywords.js 규칙 적용
+ *  - 키워드 매칭: 단어경계 기준 (부분문자열 오매칭 방지) + 문맥이 필요한 키워드는 keywords.js 규칙 적용,
+ *    구글 뉴스가 제목·설명에 붙인 매체 이름은 제외
  *  - 편성: 고정 5슬롯(SLOTS) — 슬롯별 규칙(고정/랜덤/우선순위)대로 후보를 골라 매칭
  *  - 신선도: 발행 후 MAX_ARTICLE_AGE_DAYS일을 넘긴 기사는 슬롯·키워드 분포·AI 폴백에서 모두 제외
  *  - 부족분: AI 큐레이션 폴백 → 그래도 모자라면 남은 기사(오래된 기사는 맨 뒤)를 최신순으로 채움
@@ -128,9 +129,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
 
   // 키워드별 분포 (단어경계 + 문맥 규칙 기준)
   for (const k of safeKeywords) {
-    report.keywordDistribution[k] = pool.filter(a =>
-      keywordMatches(`${a.title || ''} ${a.description || ''}`, k)
-    ).length
+    report.keywordDistribution[k] = pool.filter(a => articleMatches(a, k)).length
   }
 
   // 2) 슬롯 편성 — 슬롯마다 규칙(고정/랜덤/우선순위)대로 후보 키워드를 시도해
@@ -146,7 +145,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
     let picked = null, pickedKw = null
     for (const kw of order) {
       const match = pool.find(a =>
-        !selectedUrls.has(a.url) && keywordMatches(`${a.title || ''} ${a.description || ''}`, kw)
+        !selectedUrls.has(a.url) && articleMatches(a, kw)
       )
       if (match) { picked = match; pickedKw = kw; break }
     }

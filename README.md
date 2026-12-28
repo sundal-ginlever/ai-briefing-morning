@@ -27,6 +27,13 @@ DB·음성 저장소는 Supabase입니다. `a_briefing_logs`에서 `audio_url`�
 | 09:10 | Actions `check-delivery.yml` | 오늘 음성이 없으면 알림 메일. 맥미니가 꺼져 있어도 동작 |
 | 일요일 03:20 | 맥미니 `prune-audio.js` | 40일 지난 음성 파일 삭제 |
 
+## 기사 선정
+
+최근 24시간에 수집한 기사에서 주제별 5개 자리를 채웁니다. 키워드는 제목과 설명에서 찾되 구글 뉴스가 붙인
+매체 이름은 빼고 봅니다. 발행한 지 3일(`src/collector/pool-reader.js`의
+`MAX_ARTICLE_AGE_DAYS`)이 넘은 기사는 뺍니다. 최신 기사만으로 5개가 안 되면 그보다 오래된 기사 중 최신순으로 채우고,
+선정 리포트(`briefings/_reports/`)에 제외한 수와 채운 기사를 표시합니다.
+
 ## 실패했을 때
 
 실패 알림은 `EMAIL_FROM` 주소로 갑니다.

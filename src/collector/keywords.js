@@ -37,17 +37,49 @@ export function wordBoundaryMatch(text, keyword) {
   return new RegExp(`\\b${esc}\\b`, 'i').test(text)
 }
 
-/** 키워드가 기사 텍스트에 맞는지 — 단어 경계 + (규칙이 있으면) 문맥 단어 */
-export function keywordMatches(text, keyword) {
+/**
+ * 키워드가 기사 텍스트에 맞는지 — 단어 경계 + (규칙이 있으면) 문맥 단어.
+ * 문맥은 매체 이름까지 포함한 글에서 찾을 수 있게 따로 받는다.
+ */
+export function keywordMatches(text, keyword, contextText = text) {
   if (!wordBoundaryMatch(text, keyword)) return false
   const rule = KEYWORD_RULES[String(keyword).trim().toLowerCase()]
-  return rule?.context ? rule.context.test(text) : true
+  return rule?.context ? rule.context.test(contextText) : true
+}
+
+/**
+ * 키워드를 찾을 기사 본문(제목+설명)에서 구글 뉴스가 붙인 매체 이름을 뺀다.
+ * 매체 이름 "DeFi Rate" 때문에 미식축구 기사가 DeFi로 매칭된 적이 있다(2026-12-28 풀).
+ *
+ * 구글 뉴스 제목은 "제목 - 매체", 설명은 "제목 매체 …"로 시작한다. 제목이나 매체 이름에
+ * " - "가 들어 있어도 되도록 설명과 맞는 위치에서 자르고, 맞는 곳이 없으면 마지막 " - "에서 자른다.
+ * 구글 뉴스가 아닌 기사는 그대로 둔다.
+ */
+function textWithoutPublisher({ title, description, source_name: source }) {
+  title = title || ''
+  description = description || ''
+  if (!/^Google News\b/.test(source || '')) return `${title} ${description}`
+
+  const squash = s => s.replace(/\s+/g, ' ').trim()
+  const desc = squash(description)
+  for (let i = title.indexOf(' - '); i > 0; i = title.indexOf(' - ', i + 1)) {
+    const lead = squash(`${title.slice(0, i)} ${title.slice(i + 3)}`)
+    if (desc === lead || desc.startsWith(`${lead} `)) return `${title.slice(0, i)} ${desc.slice(lead.length)}`
+  }
+  const last = title.lastIndexOf(' - ')
+  return `${last > 0 ? title.slice(0, last) : title} ${description}`
+}
+
+/** 기사(제목+설명)가 키워드에 맞는지. 매체 이름은 키워드로 세지 않고 문맥으로만 쓴다. */
+export function articleMatches(article, keyword) {
+  return keywordMatches(
+    textWithoutPublisher(article), keyword, `${article.title || ''} ${article.description || ''}`
+  )
 }
 
 /** 기사(제목+설명)에서 매칭되는 키워드 목록 */
 export function matchedKeywords(article, keywords) {
-  const text = `${article.title || ''} ${article.description || ''}`
-  return keywords.filter(k => keywordMatches(text, k))
+  return keywords.filter(k => articleMatches(article, k))
 }
 
 /** Google News RSS 검색어. 문맥 규칙이 있는 키워드만 좁힌 검색어를 쓴다. */

@@ -1,7 +1,10 @@
 // src/collector/pool-reader.js
 import { config } from '../../config/index.js'
 import { logger } from '../utils/logger.js'
-import { keywordMatches, matchedKeywords } from './keywords.js'
+import { articleMatches, matchedKeywords } from './keywords.js'
+
+/** 선정 시각 기준으로 발행 후 이 일수를 넘긴 기사는 뒤로 미룬다. */
+export const MAX_ARTICLE_AGE_DAYS = 3
 
 async function getClient() {
   if (!config.supabase.url || !config.supabase.serviceKey) return null
@@ -22,6 +25,24 @@ function shuffle(arr) {
 }
 
 /**
+ * 발행일 기준으로 기사를 나눈다. 각 묶음 안에서는 입력 순서(최신순)를 유지한다.
+ *  - fresh  : 발행 후 MAX_ARTICLE_AGE_DAYS 이내 (딱 그 시각까지 포함)
+ *  - undated: 발행일이 없거나 읽을 수 없거나 미래 — 나이를 알 수 없어 빼지는 않되 fresh 뒤에 둔다
+ *  - stale  : 기한을 넘긴 기사
+ */
+export function splitByFreshness(articles, now = Date.now()) {
+  const maxAge = MAX_ARTICLE_AGE_DAYS * 24 * 60 * 60 * 1000
+  const out = { fresh: [], undated: [], stale: [] }
+  for (const a of articles) {
+    const age = now - Date.parse(a.published_at ?? '')
+    if (Number.isNaN(age) || age < 0) out.undated.push(a)
+    else if (age <= maxAge)           out.fresh.push(a)
+    else                              out.stale.push(a)
+  }
+  return out
+}
+
+/**
  * 고정 5슬롯 편성표. 매일 이 구성대로 기사를 채운다.
  *  - fixed    : 후보 1개, 그대로 사용
  *  - random   : 후보 중 매 생성마다 무작위 순서로 시도(첫 매칭 채택) — 같은 슬롯이라도
@@ -39,9 +60,11 @@ const SLOTS = [
 
 /**
  * news pool에서 최근 24시간 기사를 가져와 선정.
- *  - 키워드 매칭: 단어경계 기준 (부분문자열 오매칭 방지) + 문맥이 필요한 키워드는 keywords.js 규칙 적용
+ *  - 키워드 매칭: 단어경계 기준 (부분문자열 오매칭 방지) + 문맥이 필요한 키워드는 keywords.js 규칙 적용,
+ *    구글 뉴스가 제목·설명에 붙인 매체 이름은 제외
  *  - 편성: 고정 5슬롯(SLOTS) — 슬롯별 규칙(고정/랜덤/우선순위)대로 후보를 골라 매칭
- *  - 부족분: AI 큐레이션 폴백
+ *  - 신선도: 발행 후 MAX_ARTICLE_AGE_DAYS일을 넘긴 기사는 슬롯·키워드 분포·AI 폴백에서 모두 제외
+ *  - 부족분: AI 큐레이션 폴백 → 그래도 모자라면 남은 기사(오래된 기사는 맨 뒤)를 최신순으로 채움
  * 반환: { articles, report }
  */
 export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, override = {}) {
@@ -60,6 +83,10 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
     stage2Count:          0,
     stage2CandidateCount: 0,
     stage2Method:         'none',
+    maxAgeDays:           MAX_ARTICLE_AGE_DAYS,
+    staleExcluded:        0,   // 오래되어 빠진 기사 수 (채움에 쓴 기사는 제외)
+    staleFilled:          0,   // 자리가 모자라 쓴 오래된 기사 수
+    undatedCount:         0,
     selected:             [],
   }
 
@@ -92,18 +119,21 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
 
   if (poolErr) throw new Error(`pool fetch failed: ${poolErr.message}`)
 
-  const pool = (rawPool || []).filter(a => a.url && !usedSet.has(a.url))
+  const { fresh, undated, stale } = splitByFreshness(
+    (rawPool || []).filter(a => a.url && !usedSet.has(a.url))
+  )
+  const pool = [...fresh, ...undated]
+  const undatedUrls = new Set(undated.map(a => a.url))
+  report.undatedCount = undated.length
   report.poolTotal = (rawPool || []).length
 
   // 키워드별 분포 (단어경계 + 문맥 규칙 기준)
   for (const k of safeKeywords) {
-    report.keywordDistribution[k] = pool.filter(a =>
-      keywordMatches(`${a.title || ''} ${a.description || ''}`, k)
-    ).length
+    report.keywordDistribution[k] = pool.filter(a => articleMatches(a, k)).length
   }
 
   // 2) 슬롯 편성 — 슬롯마다 규칙(고정/랜덤/우선순위)대로 후보 키워드를 시도해
-  //    가장 최신 미사용 기사를 채운다. pool은 이미 published_at 내림차순이라
+  //    가장 최신 미사용 기사를 채운다. pool은 이미 최신순(발행일을 모르는 기사는 뒤)이라
   //    bucket.find()의 첫 매칭이 곧 최신 기사.
   const selectedUrls = new Set()
   let finalArticles = []
@@ -115,7 +145,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
     let picked = null, pickedKw = null
     for (const kw of order) {
       const match = pool.find(a =>
-        !selectedUrls.has(a.url) && keywordMatches(`${a.title || ''} ${a.description || ''}`, kw)
+        !selectedUrls.has(a.url) && articleMatches(a, kw)
       )
       if (match) { picked = match; pickedKw = kw; break }
     }
@@ -130,6 +160,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
         selectedBy:  `slot:${slot.name}`,
         slotKeyword: pickedKw,
         matched:     matchedKeywords(picked, safeKeywords),
+        undated:     undatedUrls.has(picked.url),
       })
     } else {
       logger.info(`[pool-reader] slot "${slot.name}" 후보 전부 매칭 실패(${slot.candidates.join('/')}) — AI 큐레이션으로 대체 예정`)
@@ -182,12 +213,36 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
           source:     a.source_name,
           selectedBy: report.stage2Method === 'ai' ? 'ai-curation' : 'ai-slice',
           matched:    matchedKeywords(a, safeKeywords),
+          undated:    undatedUrls.has(a.url),
         })
       }
     }
   }
 
-  logger.info(`[pool-reader] Selected ${finalArticles.length} (keyword=${report.stage1Count}, ai=${report.stage2Count}) | pool24h=${report.poolTotal}, excludedDup=${report.excludedDuplicates}`)
+  // 4) 그래도 모자라면 짧은 브리핑 대신 남은 기사로 채운다. 오래된 기사는 맨 마지막 수단.
+  if (finalArticles.length < limit) {
+    const usedUrls = new Set(finalArticles.map(a => a.url))
+    const rest = [...pool.map(a => [a, false]), ...stale.map(a => [a, true])]
+      .filter(([a]) => !usedUrls.has(a.url))
+      .slice(0, limit - finalArticles.length)
+    for (const [a, isStale] of rest) {
+      finalArticles.push(a)
+      if (isStale) report.staleFilled++
+      else         report.stage2Count++
+      report.selected.push({
+        title:       a.title,
+        url:         a.url,
+        source:      a.source_name,
+        selectedBy:  isStale ? 'stale-fill' : 'ai-slice',
+        matched:     matchedKeywords(a, safeKeywords),
+        undated:     undatedUrls.has(a.url),
+        publishedAt: a.published_at,
+      })
+    }
+  }
+  report.staleExcluded = stale.length - report.staleFilled
+
+  logger.info(`[pool-reader] Selected ${finalArticles.length} (keyword=${report.stage1Count}, ai=${report.stage2Count}, stale=${report.staleFilled}) | staleExcluded=${report.staleExcluded}, undated=${report.undatedCount}, pool24h=${report.poolTotal}, excludedDup=${report.excludedDuplicates}`)
 
   const articles = finalArticles.map(a => ({
     title:       a.title,

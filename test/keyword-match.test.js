@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
-  wordBoundaryMatch, keywordMatches, matchedKeywords, keywordSearchQuery,
+  wordBoundaryMatch, keywordMatches, articleMatches, matchedKeywords, keywordSearchQuery,
 } from '../src/collector/keywords.js'
 import { collectFromGoogleNewsKeywords } from '../src/collector/sources/rss.js'
 import { fakeHttp } from './helpers.js'
@@ -83,6 +84,42 @@ test('TVL이 아닌 키워드 매칭은 그대로다 (단어 경계)', () => {
   assert.equal(keywordMatches('TVL home opener', 'TVL'), false) // 문맥 없음 → 차단
 })
 
+// ── 매체 이름 오매칭 ("DeFi Rate"의 미식축구 기사) ──────────────────────────────
+const gnews = (headline, publisher, rest = '') => ({
+  title: `${headline} - ${publisher}`, description: `${headline} ${publisher}${rest}`, source_name: 'Google News: DeFi',
+})
+
+test('매체 이름만 키워드인 구글 뉴스 기사는 매칭하지 않는다', () => {
+  const football = 'Jaguars vs. Cowboys Sunday Night Football Predictions, Picks, and Odds'
+  assert.equal(articleMatches(gnews(football, 'DeFi Rate'), 'DeFi'), false)
+  assert.equal(articleMatches({ ...gnews(football, 'DeFi Rate'), description: '' }, 'DeFi'), false)
+  assert.equal(articleMatches(gnews('DeFi lending grows', 'DeFi Rate'), 'DeFi'), true)
+  // 설명에서 매체 이름 뒤에 이어지는 다른 기사 제목은 그대로 본다
+  assert.equal(articleMatches(gnews(football, 'DeFi Rate', ' DeFi hack drains $5M Reuters'), 'DeFi'), true)
+})
+
+test('제목이나 매체 이름에 하이픈이 있어도 매체 이름만 뺀다', () => {
+  assert.equal(articleMatches(gnews('Bitcoin slumps - and AI stocks rally', 'CNBC'), 'AI'), true)
+  assert.equal(articleMatches(gnews('Congo outbreak grows', 'ABC News - AI, Latest News and Videos'), 'AI'), false)
+  assert.equal(articleMatches(gnews('GPU-AI chip-maker wins', 'WBAL-TV'), 'AI'), true)
+  assert.equal(articleMatches({ title: 'AI-first phones', description: '', source_name: 'Google News: AI' }, 'AI'), true)
+  // 구글 뉴스가 아니면 " - " 뒤도 제목으로 본다
+  assert.equal(articleMatches({ title: 'New chips - built for AI', description: '', source_name: 'Hacker News' }, 'AI'), true)
+})
+
+test('매체 이름은 TVL의 문맥으로는 계속 쓰인다', () => {
+  assert.equal(articleMatches(gnews('Sky TVL Falls 45% in a Week', 'The Defiant'), 'TVL'), true)
+  assert.equal(articleMatches(gnews('Sky TVL Falls 45% in a Week', 'Turlock Journal'), 'TVL'), false)
+})
+
+test('과거 defi 슬롯의 TVL 선택 69건(~2026-12-25): 51건 통과, 18건 차단', () => {
+  const { passed, blocked } = JSON.parse(readFileSync(new URL('./fixtures/tvl-picks.json', import.meta.url)))
+  assert.deepEqual([passed.length, blocked.length], [51, 18])
+  const match = title => articleMatches({ title, description: '', source_name: 'Google News: TVL' }, 'TVL')
+  assert.deepEqual(passed.filter(t => !match(t)), [])
+  assert.deepEqual(blocked.filter(match), [])
+})
+
 test('Google News 검색어는 TVL만 문맥으로 좁힌다', () => {
   assert.equal(keywordSearchQuery('TVL'), 'TVL (DeFi OR crypto OR blockchain OR "total value locked")')
   assert.equal(keywordSearchQuery(' tvl '), 'TVL (DeFi OR crypto OR blockchain OR "total value locked")')
@@ -103,6 +140,8 @@ test('키워드 수집기는 TVL을 문맥 검색어로 요청하고 AI는 그�
 })
 
 test('풀 선정: 최신 고교 스포츠 TVL 기사가 있어도 defi 슬롯은 DeFi TVL 기사를 고른다', async t => {
+  // 기사 발행일이 고정돼 있어 신선도 기준(3일)에 걸리지 않게 시계도 그날로 맞춘다
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T22:00:00Z') })
   const pool = [
     { title: 'Orestimba boys’ soccer handed shutout loss in TVL home opener - Westside Connect', description: '', source_name: 'Google News: TVL', url: 'https://e.com/sports-1', published_at: '2026-12-24T21:42:24.000Z' },
     { title: 'Ripon trio takes TVL ‘Most Outstanding’ awards - Manteca Bulletin', description: '', source_name: 'Google News: TVL', url: 'https://e.com/sports-2', published_at: '2026-12-23T08:39:47.000Z' },

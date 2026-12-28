@@ -1,14 +1,20 @@
 # .github/workflows/check-delivery.yml
 #
-# 매일 09:10 KST에 오늘 음성이 만들어졌는지 확인하고, 없으면 실패 알림 메일을 보낸다.
-# 맥미니(tts-worker)의 마지막 회차가 08:00 KST라 그 뒤에 본다. 맥미니가 꺼져 있어도
-# 알림이 오게 하려고 GitHub에서 돌린다. 예약 실행이 늦어져도 KST 자정 전이면 결과는 같다.
+# 매일 오전에 오늘 음성이 만들어졌는지 확인하고, 없으면 실패 알림 메일을 보낸다.
+# 맥미니가 꺼져 있어도 알림이 오게 하려고 GitHub에서 돌린다.
+#
+# GitHub 예약 실행은 몇 시간씩 늦거나 아예 빠진다(09:10 예약이 14:30~14:46에 돎, 2026-12-25~27).
+# 그래서 03:23~12:23 KST에 매시간 걸어 두고, 늦게라도 오전에 하나가 걸리게 한다.
+# 시각을 보장하지는 못한다. 여러 번 돌아도 되는 이유:
+#   - 08:45 KST 전에 시작하면 바로 끝난다 (맥미니의 08:00 회차가 아직 도는 중일 수 있음)
+#   - 알림 메일을 보낸 날은 alert-sent-<날짜> 아티팩트를 남기고, 그날의 다음 실행은 메일을 보내지 않는다
 
 name: Check Briefing Delivery
 
 on:
   schedule:
-    - cron: '10 0 * * *'   # 00:10 UTC = 09:10 KST
+    - cron: '23 18-23 * * *'   # 03:23~08:23 KST
+    - cron: '23 0-3 * * *'     # 09:23~12:23 KST
 
   workflow_dispatch:
     inputs:
@@ -19,6 +25,12 @@ on:
 
 permissions:
   contents: read
+  actions: read   # 오늘 알림을 이미 보냈는지 아티팩트 목록으로 확인
+
+# 겹친 실행이 동시에 알림을 보내지 않게 한 번에 하나만 돈다
+concurrency:
+  group: check-delivery
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -39,6 +51,7 @@ jobs:
         run: npm ci
 
       - name: Check today's briefing
+        id: check
         env:
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -46,6 +59,7 @@ jobs:
           SMTP_USER:            ${{ secrets.SMTP_USER }}
           SMTP_PASS:            ${{ secrets.SMTP_PASS }}
           EMAIL_FROM:           ${{ secrets.EMAIL_FROM }}
+          GITHUB_TOKEN:         ${{ github.token }}
           INPUT_DRY_RUN:        ${{ github.event.inputs.dry_run }}
         run: |
           if [ "$INPUT_DRY_RUN" = "true" ]; then
@@ -53,3 +67,13 @@ jobs:
           else
             node src/pipeline/check-delivery.js
           fi
+
+      # 메일을 실제로 보냈을 때만 남긴다. 공개 저장소라 내용은 날짜뿐이다.
+      - name: Remember that today's alert was sent
+        if: always() && steps.check.outputs.alert_date != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: alert-sent-${{ steps.check.outputs.alert_date }}
+          path: alert-sent.txt
+          retention-days: 2
+          overwrite: true

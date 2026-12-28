@@ -33,6 +33,10 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
   lines.push(`## 1. 수집 현황 (최근 24시간 Pool)`)
   lines.push(`- Pool 전체 기사: **${r.poolTotal ?? 0}개**`)
   lines.push(`- 지난 7일 중복 제외 대상: ${r.excludedDuplicates ?? 0}개`)
+  if (r.maxAgeDays) {
+    lines.push(`- 발행 ${r.maxAgeDays}일 초과로 제외: ${r.staleExcluded ?? 0}개`)
+    if (r.undatedCount > 0) lines.push(`- 발행일 확인 불가(없음·오류·미래): ${r.undatedCount}개 — 제외하지 않고 뒤로 미룸`)
+  }
   lines.push('')
 
   // ── 2. 키워드별 Pool 분포 ───────────────────────────────────────────────
@@ -59,8 +63,13 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
       ? 'AI 큐레이션'
       : (r.stage2Method === 'slice' ? 'AI 실패 → 최신순 slice' : '?')
     lines.push(`- **2단계 — 부족분 폴백**: ${s2}개 (${method}, 후보 ${r.stage2CandidateCount ?? 0}개 중 선별)`)
+  } else if (r.staleFilled > 0) {
+    lines.push(`- **2단계 — 부족분 폴백**: 0개 (최신 후보 없음)`)
   } else {
     lines.push(`- **2단계 — 부족분 폴백**: 미실행 (1단계만으로 충족)`)
+  }
+  if (r.staleFilled > 0) {
+    lines.push(`- **3단계 — 오래된 기사로 채움**: ${r.staleFilled}개 ⚠️ (최신 기사가 부족함)`)
   }
   lines.push('')
 
@@ -77,9 +86,12 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
         tag = `🔑 슬롯[${slotName}] → "${s.slotKeyword}"${s.matched?.length ? ` (매칭: ${s.matched.join(', ')})` : ''}`
       } else if (s.selectedBy === 'ai-curation') {
         tag = `🤖 AI선정${s.matched?.length ? ` (연관: ${s.matched.join(', ')})` : ''}`
+      } else if (s.selectedBy === 'stale-fill') {
+        tag = `⏳ 오래된 기사로 채움 (발행 ${String(s.publishedAt).slice(0, 10)})`
       } else {
         tag = `🤖 slice 폴백`
       }
+      if (s.undated) tag += ' · 발행일 확인 불가'
       lines.push(`${i + 1}. **${s.title}**`)
       lines.push(`   - 출처: ${s.source || '?'} · 선정경로: ${tag}`)
     })
@@ -88,7 +100,7 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
 
   // ── 5. 검증 요약 ────────────────────────────────────────────────────────
   lines.push(`## ✅ 검증 요약`)
-  const total   = (r.stage1Count ?? 0) + (r.stage2Count ?? 0)
+  const total   = (r.stage1Count ?? 0) + (r.stage2Count ?? 0) + (r.staleFilled ?? 0)
   const kwRatio = total > 0 ? Math.round((r.stage1Count ?? 0) / total * 100) : 0
   lines.push(`- 키워드 기반 선정 비율: **${kwRatio}%** (${r.stage1Count ?? 0}/${total})`)
 
@@ -97,7 +109,7 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
     lines.push(`- ⚠️ Pool에 매칭 0건인 키워드: ${zeroKws.join(', ')} (철자/표기 또는 수집 범위 점검)`)
   }
   if (kws.length > 0 && (r.stage1Count ?? 0) === 0) {
-    lines.push(`- 🚨 **키워드 매칭 0건 — 전부 AI 폴백으로 채워짐.** 수집기 키워드 검색 동작 점검 필요`)
+    lines.push(`- 🚨 **키워드 매칭 0건 — 전부 폴백으로 채워짐.** 수집기 키워드 검색 동작 점검 필요`)
   } else if (kwRatio >= 60) {
     lines.push(`- ✓ 키워드 기반 선정이 설계대로 작동 중`)
   } else if (kws.length > 0) {

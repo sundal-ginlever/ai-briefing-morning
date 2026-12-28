@@ -103,6 +103,8 @@ test('키워드 수집기는 TVL을 문맥 검색어로 요청하고 AI는 그�
 })
 
 test('풀 선정: 최신 고교 스포츠 TVL 기사가 있어도 defi 슬롯은 DeFi TVL 기사를 고른다', async t => {
+  // 기사 발행일이 고정돼 있어 신선도 기준(3일)에 걸리지 않게 시계도 그날로 맞춘다
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T22:00:00Z') })
   const pool = [
     { title: 'Orestimba boys’ soccer handed shutout loss in TVL home opener - Westside Connect', description: '', source_name: 'Google News: TVL', url: 'https://e.com/sports-1', published_at: '2026-12-24T21:42:24.000Z' },
     { title: 'Ripon trio takes TVL ‘Most Outstanding’ awards - Manteca Bulletin', description: '', source_name: 'Google News: TVL', url: 'https://e.com/sports-2', published_at: '2026-12-23T08:39:47.000Z' },

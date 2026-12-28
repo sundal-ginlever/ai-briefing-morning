@@ -11,7 +11,7 @@ RSS·구글 뉴스·NewsAPI → a_news_pool        04:00 대본이 없으면 재
   → a_briefing_logs (audio_url 없음)  ──▶  05:00, 08:00 따라잡기          ──▶  /api/feed/<id>.xml 팟캐스트 RSS
   → briefings/*.md 커밋                      → audio_url 갱신
                     ▲
-09:10 KST 음성이 없으면 알림 메일 (check-delivery.yml)
+오전(KST) 음성이 없으면 알림 메일 (check-delivery.yml)
 ```
 
 DB·음성 저장소는 Supabase입니다. `a_briefing_logs`에서 `audio_url`이 빈 행이 맥미니의 작업 대기열입니다.
@@ -24,7 +24,7 @@ DB·음성 저장소는 Supabase입니다. `a_briefing_logs`에서 `audio_url`�
 | 04:00 | 맥미니 `check-and-retrigger.js` | 오늘 대본이 없으면 워크플로를 직접 실행 (GitHub 예약은 자주 늦거나 빠짐) |
 | 04:20 | 맥미니 `tts-worker.js` | 음성 생성(약 15~25분) → 업로드 → 메일 |
 | 05:00, 08:00 | 맥미니 `tts-worker.js` | 실패·지연분 따라잡기 (최근 3일). 할 일이 없으면 바로 종료 |
-| 09:10 | Actions `check-delivery.yml` | 오늘 음성이 없으면 알림 메일. 맥미니가 꺼져 있어도 동작 |
+| 08:45 이후 | Actions `check-delivery.yml` | 오늘 음성이 없으면 알림 메일(하루 한 통). 맥미니가 꺼져 있어도 동작. GitHub 예약이 자주 늦거나 빠져 03:23~12:23에 매시간 걸어 두며, 시각은 보장되지 않음 |
 | 일요일 03:20 | 맥미니 `prune-audio.js` | 40일 지난 음성 파일 삭제 |
 
 ## 실패했을 때
@@ -35,7 +35,7 @@ DB·음성 저장소는 Supabase입니다. `a_briefing_logs`에서 `audio_url`�
 - **GPU·메모리 부족:** VibeVoice는 약 13GB를 씁니다. GPU를 쓰는 앱(예: 켜 둔 ELDO)이 있으면 10분 기다린 뒤
   그 회차를 건너뛰고, 어떤 앱 때문인지 알립니다. 지금 상태는 `node src/local/tts-worker.js --check-gpu`로 봅니다.
 - **메일만 실패:** `.pending-mail.json`(git 제외)에 남겨 두고 다음 회차에 메일만 다시 보냅니다(3일까지).
-- **맥미니가 꺼짐:** 그동안은 음성도 메일도 없습니다. 09:10 확인이 알리고, 켜지면 최근 3일치를 따라잡습니다.
+- **맥미니가 꺼짐:** 그동안은 음성도 메일도 없습니다. 08:45 이후의 발송 확인이 알리고, 켜지면 최근 3일치를 따라잡습니다.
 - **맥미니를 오래 못 쓸 때:** 저장소 Variables에 `SKIP_AUDIO=false`를 넣으면 Actions가 Gemini TTS로 음성과 메일까지 처리합니다.
 
 ## 설치
@@ -110,7 +110,7 @@ src/index.js               HTTP 서버 (Vercel)
 src/api/                   공개 API, 사용자 조회
 src/collector/             뉴스 수집, 기사 선정
 src/pipeline/runner.js     대본 파이프라인 (Actions)
-src/pipeline/check-delivery.js   09:10 발송 확인 (Actions)
+src/pipeline/check-delivery.js   오전 발송 확인 (Actions)
 src/local/                 맥미니 작업 (재트리거, TTS 워커, 메일 재시도, 음성 정리)
 src/providers/             LLM, TTS, 저장소, 메일, DB
 scripts/vibevoice_relay.py VibeVoice 실행

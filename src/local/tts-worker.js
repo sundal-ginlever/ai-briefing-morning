@@ -7,7 +7,7 @@
 //   맥미니   : audio_url이 빈 로그를 집어 → TTS → 업로드 → 이메일 → audio_url 갱신
 // DB를 큐로 쓰므로 맥미니가 꺼져 있던 날은 다시 켜진 뒤 최근 3일치를 따라잡는다.
 // 단, 메일도 이 워커가 보내므로 맥미니가 꺼져 있는 동안엔 텍스트 메일도 오지 않는다.
-// 그 상황은 GitHub Actions의 check-delivery.yml(매일 09:10 KST)이 알림으로 잡는다.
+// 그 상황은 GitHub Actions의 check-delivery.yml(매일 08:45 KST 이후)이 알림으로 잡는다.
 //
 // 실행: node src/local/tts-worker.js [--days=3] [--dry-run]
 //       node src/local/tts-worker.js --check-gpu   (GPU·메모리 측정값만 출력, 음성 생성 없음)

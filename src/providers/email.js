@@ -57,10 +57,10 @@ export async function sendBriefingEmail({ audioUrl, script, headlines, date, to 
 
 /**
  * 파이프라인 실패 시 관리자에게 알림 이메일 발송.
- * SMTP 미설정 시 조용히 skip.
+ * SMTP 미설정 시 조용히 skip. 실제로 보냈을 때만 true.
  */
 export async function sendFailureAlert({ userId, errorMessage, date }) {
-  if (config.email.provider === 'none' || !config.email.smtp.user) return
+  if (config.email.provider === 'none' || !config.email.smtp.user) return false
 
   const to = config.email.from || config.email.smtp.user
   const userTag = userId ? userId.slice(0, 8) : 'default'
@@ -80,8 +80,10 @@ export async function sendFailureAlert({ userId, errorMessage, date }) {
       text:    `파이프라인 실패\n\n날짜: ${date}\n유저: ${userTag}\n\n오류:\n${errorMessage}`,
     })
     logger.info(`[email] failure alert sent to ${to}`)
+    return true
   } catch (e) {
     logger.warn(`[email] failed to send failure alert: ${e.message}`)
+    return false
   }
 }
 

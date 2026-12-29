@@ -3,6 +3,7 @@
 
 import { config } from '../../config/index.js'
 import { logger } from '../utils/logger.js'
+import { CREDITS_NOTE, creditText } from '../utils/credits.js'
 
 /**
  * Send briefing delivery email.
@@ -10,9 +11,10 @@ import { logger } from '../utils/logger.js'
  * @param {string} params.audioUrl    - Link to the MP3
  * @param {string} params.script      - Briefing text (shown in email body)
  * @param {string[]} params.headlines - Article titles for quick preview
+ * @param {object[]} [params.credits] - 출처 표시 (utils/credits.js)
  * @param {string} params.date        - "April 24, 2025"
  */
-export async function sendBriefingEmail({ audioUrl, script, headlines, date, to }) {
+export async function sendBriefingEmail({ audioUrl, script, headlines, credits = [], date, to }) {
   if (config.email.provider === 'none') {
     logger.info('[email] provider=none, skipping delivery')
     return
@@ -31,8 +33,8 @@ export async function sendBriefingEmail({ audioUrl, script, headlines, date, to 
     },
   })
 
-  const html = buildEmailHTML({ audioUrl, script, headlines, date })
-  const text = buildEmailText({ audioUrl, script, headlines, date })
+  const html = buildEmailHTML({ audioUrl, script, headlines, credits, date })
+  const text = buildEmailText({ audioUrl, script, headlines, credits, date })
 
   const fromAddress = config.email.from || config.email.smtp.user
   const info = await transporter.sendMail({
@@ -44,7 +46,7 @@ export async function sendBriefingEmail({ audioUrl, script, headlines, date, to 
     attachments: [
       {
         filename: `briefing-${date.replace(/[^a-zA-Z0-9]/g, '-')}.md`,
-        content: `# Morning Briefing — ${date}\n\n${headlines.map((h, i) => `## ${i+1}. ${h}`).join('\n\n')}\n\n---\n\n## Full Script\n\n${script}`,
+        content: `# Morning Briefing — ${date}\n\n${headlines.map((h, i) => `## ${i+1}. ${h}`).join('\n\n')}\n\n---\n\n## Full Script\n\n${script}${creditLines(credits).map(l => `\n\n${l}`).join('')}`,
         contentType: 'text/markdown',
       },
     ],
@@ -104,7 +106,19 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;')
 }
 
-export function buildEmailHTML({ audioUrl, script, headlines, date }) {
+/** 글로 쓰는 출처 표시. 표시할 출처가 없으면 빈 배열 */
+function creditLines(credits) {
+  return credits.length > 0 ? ['Sources', ...credits.map(creditText), CREDITS_NOTE] : []
+}
+
+export function buildEmailHTML({ audioUrl, script, headlines, credits = [], date }) {
+  const creditsHtml = credits.length > 0
+    ? `<h2 style="font-size:14px;margin-top:24px">Sources</h2>
+  <ul style="padding-left:20px;font-size:12px;line-height:1.6;color:#555">${credits.map(c => `<li><a href="${escapeHtml(c.url)}">${escapeHtml(c.title)}</a> — ${escapeHtml(c.by)}${
+    c.license ? ` (<a href="${escapeHtml(c.licenseUrl)}">${escapeHtml(c.license)}</a>)` : ''}</li>`).join('')}</ul>
+  <p style="font-size:12px;color:#555">${escapeHtml(CREDITS_NOTE)}</p>`
+    : ''
+
   const headlineItems = headlines
     .map(h => `<li style="margin-bottom:6px">${escapeHtml(h)}</li>`)
     .join('')
@@ -151,7 +165,7 @@ export function buildEmailHTML({ audioUrl, script, headlines, date }) {
               color:#333;background:#f9f9f9;padding:16px;border-radius:8px;
               margin-top:12px">${scriptHtml}</p>
   </details>
-
+  ${creditsHtml}
   <p style="color:#ccc;font-size:12px;margin-top:32px">
     Morning Briefing • auto-generated
   </p>
@@ -159,7 +173,7 @@ export function buildEmailHTML({ audioUrl, script, headlines, date }) {
 </html>`
 }
 
-function buildEmailText({ audioUrl, script, headlines, date }) {
+function buildEmailText({ audioUrl, script, headlines, credits = [], date }) {
   return [
     `Morning Briefing — ${date}`,
     '',
@@ -172,5 +186,6 @@ function buildEmailText({ audioUrl, script, headlines, date }) {
     '',
     '--- Script ---',
     script,
+    ...creditLines(credits).flatMap(l => ['', l]),
   ].join('\n')
 }

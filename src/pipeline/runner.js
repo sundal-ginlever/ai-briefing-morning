@@ -22,6 +22,8 @@ import {
 } from '../api/users.js'
 import { findUnsupportedNumbers } from './number-check.js'
 import { fetchArticlesFromPool } from '../collector/pool-reader.js'
+import { fetchPermittedArticles } from '../collector/permitted.js'
+import { buildCredits } from '../utils/credits.js'
 import { config } from '../../config/index.js'
 
 const isDryRun   = process.argv.includes('--dry-run')
@@ -64,8 +66,13 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
   logger.info(`${userTag} [1/8] Fetching news`)
   let articles
   let selectionReport = null
-  try {
-    const poolResult = await fetchArticlesFromPool(userId, newsOpts.keywords, newsOpts.pageSize ?? 5, override)
+  const limit = newsOpts.pageSize ?? 5
+  if (config.news.sources === 'permitted') {
+    // 약관이 제한하는 기존 출처로 되돌아가지 않는다. 기사가 모자라면 짧게, 하나도 없으면 실패로 알린다.
+    ({ articles, report: selectionReport } = await fetchPermittedArticles(userId, newsOpts.keywords, limit, override))
+    logger.info(`${userTag} Using ${articles.length} articles from permitted sources`)
+  } else try {
+    const poolResult = await fetchArticlesFromPool(userId, newsOpts.keywords, limit, override)
     articles        = poolResult.articles
     selectionReport = poolResult.report
     if (articles.length > 0) {
@@ -79,6 +86,17 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
     selectionReport = { fallback: true, reason: e.message, keywords: newsOpts.keywords || [] }
   }
   if (articles.length === 0) throw new Error('No articles available')
+  if (config.news.sources === 'compare') {
+    // 비교는 리포트용이라 실패해도 방송에 영향을 주지 않는다
+    try {
+      const { report } = await fetchPermittedArticles(userId, newsOpts.keywords, limit, override, { curate: false })
+      selectionReport.comparison = report
+      report.selected.forEach((s, i) => logger.info(`  [compare] ${i+1}. ${s.title}`))
+    } catch (err) {
+      selectionReport.comparison = { error: err.message }
+      logger.warn(`${userTag} 새 출처 비교 실패: ${err.message}`)
+    }
+  }
   articles.forEach((a, i) => logger.info(`  ${i+1}. ${a.title}`))
 
   if (isDryRun) {
@@ -116,7 +134,7 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
     audioUrl = await saveAudio(audioBuffer, filename)
 
     logger.info(`${userTag} [5/8] Sending email to ${emailTo}`)
-    await sendBriefingEmail({ audioUrl, script, headlines: articles.map(a => a.title), date: dateLabel, to: emailTo })
+    await sendBriefingEmail({ audioUrl, script, headlines: articles.map(a => a.title), credits: buildCredits(articles), date: dateLabel, to: emailTo })
   }
 
   // Step 6

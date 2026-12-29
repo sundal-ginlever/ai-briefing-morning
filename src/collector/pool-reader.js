@@ -50,13 +50,36 @@ export function splitByFreshness(articles, now = Date.now()) {
  *  - priority : 후보를 나열 순서대로 시도 — 1순위가 없을 때만 2순위로 폴백
  * 슬롯이 전부 실패하면(모든 후보 매칭 0) 그 자리는 비워두고 3단계 AI 큐레이션이 채운다.
  */
-const SLOTS = [
+export const SLOTS = [
   { name: 'AI',       type: 'fixed',    candidates: ['AI'] },
   { name: 'crypto',   type: 'random',   candidates: ['bitcoin', 'ethereum', 'Bitmine'] },
   { name: 'defi',     type: 'random',   candidates: ['DeFi', 'TVL'] },
   { name: 'palantir', type: 'fixed',    candidates: ['palantir'] },
   { name: 'defense',  type: 'priority', candidates: ['erebor', 'Anduril'] },
 ]
+
+/** 최근 7일 방송에 쓴 기사 URL (중복 방지) */
+export async function loadUsedUrls(userId) {
+  const sb = await getClient()
+  if (!sb) throw new Error('Supabase not configured')
+  const usedSet = new Set()
+  if (userId) {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    const { data: logsData } = await sb
+      .from('a_briefing_logs')
+      .select('articles')
+      .eq('user_id', userId)
+      .gte('created_at', weekAgo)
+    if (logsData) {
+      for (const row of logsData) {
+        if (Array.isArray(row.articles)) {
+          for (const a of row.articles) { if (a.url) usedSet.add(a.url) }
+        }
+      }
+    }
+  }
+  return usedSet
+}
 
 /**
  * news pool에서 최근 24시간 기사를 가져와 선정.
@@ -72,6 +95,29 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
   if (!sb) throw new Error('Supabase not configured')
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+
+  const usedUrls = await loadUsedUrls(userId)
+
+  // 24h pool 전체를 한 번 가져와 메모리에서 선정 (단어경계/라운드로빈을 위해)
+  const { data: rawPool, error: poolErr } = await sb
+    .from('a_news_pool')
+    .select('title, description, source_name, url, published_at')
+    .gte('collected_at', since)
+    .order('published_at', { ascending: false })
+    .limit(1000)
+
+  if (poolErr) throw new Error(`pool fetch failed: ${poolErr.message}`)
+
+  return selectArticles({ rawPool: rawPool || [], usedUrls, keywords, limit, override })
+}
+
+/**
+ * 후보 목록에서 슬롯 편성과 폴백으로 기사를 고른다. 후보는 우선순위 순서로 받는다.
+ * matches로 키워드 매칭 규칙을 바꿀 수 있고, curate=false면 LLM 없이 순서대로 채운다.
+ */
+export async function selectArticles({
+  rawPool, usedUrls: usedSet, keywords = [], limit = 5, override = {}, matches = articleMatches, curate = true,
+}) {
   const safeKeywords = (keywords || []).filter(Boolean)
 
   const report = {
@@ -89,47 +135,19 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
     undatedCount:         0,
     selected:             [],
   }
-
-  // 0) 7일간 읽은 기사 URL (중복 방지)
-  const usedSet = new Set()
-  if (userId) {
-    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
-    const { data: logsData } = await sb
-      .from('a_briefing_logs')
-      .select('articles')
-      .eq('user_id', userId)
-      .gte('created_at', weekAgo)
-    if (logsData) {
-      for (const row of logsData) {
-        if (Array.isArray(row.articles)) {
-          for (const a of row.articles) { if (a.url) usedSet.add(a.url) }
-        }
-      }
-    }
-  }
   report.excludedDuplicates = usedSet.size
 
-  // 1) 24h pool 전체를 한 번 가져와 메모리에서 선정 (단어경계/라운드로빈을 위해)
-  const { data: rawPool, error: poolErr } = await sb
-    .from('a_news_pool')
-    .select('title, description, source_name, url, published_at')
-    .gte('collected_at', since)
-    .order('published_at', { ascending: false })
-    .limit(1000)
-
-  if (poolErr) throw new Error(`pool fetch failed: ${poolErr.message}`)
-
   const { fresh, undated, stale } = splitByFreshness(
-    (rawPool || []).filter(a => a.url && !usedSet.has(a.url))
+    rawPool.filter(a => a.url && !usedSet.has(a.url))
   )
   const pool = [...fresh, ...undated]
   const undatedUrls = new Set(undated.map(a => a.url))
   report.undatedCount = undated.length
-  report.poolTotal = (rawPool || []).length
+  report.poolTotal = rawPool.length
 
   // 키워드별 분포 (단어경계 + 문맥 규칙 기준)
   for (const k of safeKeywords) {
-    report.keywordDistribution[k] = pool.filter(a => articleMatches(a, k)).length
+    report.keywordDistribution[k] = pool.filter(a => matches(a, k)).length
   }
 
   // 2) 슬롯 편성 — 슬롯마다 규칙(고정/랜덤/우선순위)대로 후보 키워드를 시도해
@@ -145,7 +163,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
     let picked = null, pickedKw = null
     for (const kw of order) {
       const match = pool.find(a =>
-        !selectedUrls.has(a.url) && articleMatches(a, kw)
+        !selectedUrls.has(a.url) && matches(a, kw)
       )
       if (match) { picked = match; pickedKw = kw; break }
     }
@@ -188,6 +206,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
 
       let picked = []
       try {
+        if (!curate) throw new Error('curation off')
         const { filterTopArticles } = await import('../providers/llm.js')
         const hot = await filterTopArticles(normalizedCandidates, remaining, override)
         picked = hot.map(a => ({
@@ -199,7 +218,7 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
         }))
         report.stage2Method = 'ai'
       } catch (err) {
-        logger.warn(`[pool-reader] AI Curation failed: ${err.message}. Falling back to slicing.`)
+        if (curate) logger.warn(`[pool-reader] AI Curation failed: ${err.message}. Falling back to slicing.`)
         picked = candidates.slice(0, remaining)
         report.stage2Method = 'slice'
       }
@@ -244,12 +263,14 @@ export async function fetchArticlesFromPool(userId, keywords = [], limit = 5, ov
 
   logger.info(`[pool-reader] Selected ${finalArticles.length} (keyword=${report.stage1Count}, ai=${report.stage2Count}, stale=${report.staleFilled}) | staleExcluded=${report.staleExcluded}, undated=${report.undatedCount}, pool24h=${report.poolTotal}, excludedDup=${report.excludedDuplicates}`)
 
+  const credits  = new Map(rawPool.map(a => [a.url, a.credit]))
   const articles = finalArticles.map(a => ({
     title:       a.title,
     description: a.description || '',
     source:      a.source_name,
     url:         a.url,
     publishedAt: a.published_at || null,
+    ...(credits.get(a.url) ? { credit: credits.get(a.url) } : {}),
   }))
 
   return { articles, report }

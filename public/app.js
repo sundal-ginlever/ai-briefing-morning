@@ -20,6 +20,8 @@ const STRINGS = {
     empty:          "아직 방송이 없습니다.",
     scriptShow:     "대본 보기",
     scriptHide:     "대본 접기",
+    sources:        "출처",
+    sourcesNote:    "AI가 원문을 줄이고 다시 썼습니다. 각 출처가 이 방송을 보증하지 않습니다.",
     play:           "재생",
     pause:          "일시정지",
     seek:           "재생 위치",
@@ -45,6 +47,8 @@ const STRINGS = {
     empty:          "No episodes yet.",
     scriptShow:     "Show transcript",
     scriptHide:     "Hide transcript",
+    sources:        "Sources",
+    sourcesNote:    "Stories were shortened and rewritten by AI. The sources do not endorse this briefing.",
     play:           "Play",
     pause:          "Pause",
     seek:           "Seek",
@@ -185,6 +189,27 @@ function buildPlayer(item) {
   return wrap;
 }
 
+// 라이선스가 요구하는 출처 표시라 접지 않고 항상 보여 준다.
+function buildSources(credits) {
+  const link = (text, href) => {
+    const a = el("a", "", text);
+    a.href = href;
+    a.rel = "noopener";
+    return a;
+  };
+  const box = el("div", "ep-sources");
+  box.appendChild(el("strong", "", t("sources")));
+  const list = el("ul", "");
+  for (const c of credits) {
+    const li = el("li", "");
+    li.append(link(c.title, c.url), ` — ${c.by}`);
+    if (c.license) li.append(" (", link(c.license, c.licenseUrl), ")");
+    list.appendChild(li);
+  }
+  box.append(list, el("p", "", t("sourcesNote")));
+  return box;
+}
+
 function renderEpisodes() {
   const box = document.getElementById("episodes");
   box.textContent = "";
@@ -224,6 +249,7 @@ function renderEpisodes() {
       card.appendChild(toggle);
       card.appendChild(script);
     }
+    if (item.credits?.length) card.appendChild(buildSources(item.credits));
 
     box.appendChild(card);
   }

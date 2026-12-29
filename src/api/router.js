@@ -14,6 +14,7 @@
 import { getBriefingHistory } from './users.js'
 import { getSupabase }        from './supabase.js'
 import { logger }             from '../utils/logger.js'
+import { buildCredits, creditText, CREDITS_NOTE } from '../utils/credits.js'
 
 // 피드·히스토리에 싣는 회차 수. 팟캐스트 앱은 피드에 실린 것만 보여주므로
 // 페이지의 히스토리와 같은 값을 써서 "보이는 것 = 구독으로 받는 것"을 일치시킨다.
@@ -96,6 +97,7 @@ async function handleHistory(req, res) {
       script:     log.script,
       audioUrl:   log.audio_url,
       durationMs: log.duration_ms,
+      credits:    buildCredits(log.articles),
     }))
   return json(res, 200, { items })
 }
@@ -133,6 +135,9 @@ async function handleFeed(req, res, url) {
 
       // 대본·길이가 비어 있는 행 하나 때문에 피드 전체가 500이 되지 않도록 방어
       const script  = log.script ?? ''
+      const credits = buildCredits(log.articles)
+      const notes   = script + (credits.length > 0
+        ? `\n\nSources\n${credits.map(c => escapeXml(creditText(c))).join('\n')}\n${CREDITS_NOTE}` : '')
       const pubDate = new Date(log.created_at).toUTCString()
       const guid = `briefing-${userId}-${log.id}`
       const cleanSummary = script.replace(/\[PAUSE\]/ig, ' ').slice(0, 250) + '...'
@@ -144,7 +149,7 @@ async function handleFeed(req, res, url) {
       xml += `    <title>☀️ AI Briefing - ${escapeXml(log.date)}</title>\n`
       xml += `    <itunes:author>AI Anchor</itunes:author>\n`
       xml += `    <itunes:summary>${escapeXml(cleanSummary)}</itunes:summary>\n`
-      xml += `    <description><![CDATA[${script.replace(/\]\]>/g, ']]&gt;').replace(/\n/g, '<br/>')}]]></description>\n`
+      xml += `    <description><![CDATA[${notes.replace(/\]\]>/g, ']]&gt;').replace(/\n/g, '<br/>')}]]></description>\n`
       xml += `    <pubDate>${pubDate}</pubDate>\n`
       xml += `    <enclosure url="${escapeXml(log.audio_url)}" length="0" type="audio/mpeg"/>\n`
       xml += `    <guid isPermaLink="false">${guid}</guid>\n`

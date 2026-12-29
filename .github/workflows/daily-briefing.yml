@@ -81,10 +81,13 @@ jobs:
           EMAIL_FROM:            ${{ secrets.EMAIL_FROM }}
 
           # ── 선택 Secrets ──────────────────────────────────────────────────
+          GNEWS_API_KEY:         ${{ secrets.GNEWS_API_KEY }}
           GEMINI_API_KEY:        ${{ secrets.GEMINI_API_KEY }}
 
           # ── Variables (미등록 시 아래 기본값 사용. 현재 repo Variables는 비어 있어
           #    전부 기본값으로 동작한다 — 값을 바꾸려면 Variables에 등록하면 된다) ──
+          # 기사 출처: current(기존) | compare(기존으로 방송, 새 출처 선정은 리포트에만) | permitted(새 출처로 방송)
+          BRIEFING_SOURCES:      ${{ vars.BRIEFING_SOURCES || 'current' }}
           LLM_PROVIDER:          ${{ vars.LLM_PROVIDER || 'gemini' }}
           # 평시엔 SKIP_AUDIO=true라 호출되지 않는다. 맥미니 장애로 SKIP_AUDIO를
           # false로 되돌릴 때 쓰이는 긴급 대체 경로의 제공자.

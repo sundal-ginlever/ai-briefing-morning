@@ -34,6 +34,25 @@ DB·음성 저장소는 Supabase입니다. `a_briefing_logs`에서 `audio_url`�
 `MAX_ARTICLE_AGE_DAYS`)이 넘은 기사는 뺍니다. 최신 기사만으로 5개가 안 되면 그보다 오래된 기사 중 최신순으로 채우고,
 선정 리포트(`briefings/_reports/`)에 제외한 수와 채운 기사를 표시합니다.
 
+### 허용 출처 (기본 꺼짐)
+
+`BRIEFING_SOURCES`로 기사 출처를 고릅니다. 기본값 `current`는 위의 방식 그대로입니다.
+
+| 값 | 방송 | 선정 리포트 |
+|----|------|-------------|
+| `current` | 기존 출처 | 기존과 같음 |
+| `compare` | 기존 출처 | 새 출처만 썼다면 골랐을 5개를 함께 적음 |
+| `permitted` | 새 출처만. 모자라면 짧게 나가고, 하나도 없으면 실패 알림 | 새 출처 기준 |
+
+새 출처는 약관이 재사용을 허용하는 EFF, GOV.UK, EU 디지털 전략, NIST, 미국 연준, Bitcoin Optech, arXiv 초록과
+GNews 제목 검색입니다(`src/collector/permitted.js`, 약관 확인일 2026-12-29).
+
+- 대본을 만들 때 한 번만 읽고 `a_news_pool`에는 저장하지 않습니다. 카드뉴스가 그 테이블을 통째로 읽기 때문입니다.
+- GNews는 `GNEWS_API_KEY`가 있을 때만 씁니다. 무료 플랜은 비상업용이고 하루 100회, 12시간 지연입니다. 실행당 6회만 부르며
+  제목·매체·주소만 남깁니다. 키는 GitHub Secrets에만 넣습니다.
+- arXiv 피드는 주말과 휴일에 비고, 논문은 AI 자리에만 씁니다.
+- 새 출처의 기사는 메일·웹페이지·팟캐스트 설명에 출처와 라이선스를 표시합니다(`src/utils/credits.js`).
+
 ## 대본
 
 대본은 기사에서 받은 자료(제목, 매체, 설명)에 있는 내용만 말합니다. 구글 뉴스 기사는 대개 제목뿐이라 한두 문장으로 끝나고,
@@ -69,7 +88,7 @@ npm test
 ### GitHub Actions
 
 Secrets: `NEWS_API_KEY`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SMTP_USER`,
-`SMTP_PASS`(Gmail 앱 비밀번호), `EMAIL_FROM`. `OPENAI_API_KEY`는 `LLM_PROVIDER=openai`일 때만 필요합니다.
+`SMTP_PASS`(Gmail 앱 비밀번호), `EMAIL_FROM`. `GNEWS_API_KEY`는 선택입니다. `OPENAI_API_KEY`는 `LLM_PROVIDER=openai`일 때만 필요합니다.
 나머지 설정은 Variables로 바꿀 수 있고, 기본값은 `daily-briefing.yml`에 있습니다.
 
 ### 맥미니

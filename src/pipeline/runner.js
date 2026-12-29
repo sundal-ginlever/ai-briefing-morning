@@ -20,6 +20,7 @@ import {
   getUserSettings,
   settingsToOverride,
 } from '../api/users.js'
+import { findUnsupportedNumbers } from './number-check.js'
 import { fetchArticlesFromPool } from '../collector/pool-reader.js'
 import { config } from '../../config/index.js'
 
@@ -89,6 +90,14 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
   logger.info(`${userTag} [2/8] Generating script`)
   const script = await generateScript(articles, override)
   logger.info(`${userTag} Script: "${script.slice(0,80)}..."`)
+  // 경고만 한다 — 검사가 틀려도 브리핑은 나가야 한다
+  let unsupportedNumbers = null
+  try {
+    unsupportedNumbers = findUnsupportedNumbers(script, articles)
+    if (unsupportedNumbers.length > 0) logger.warn(`${userTag} 기사 자료에 없는 숫자: ${unsupportedNumbers.join(', ')}`)
+  } catch (err) {
+    logger.warn(`${userTag} 숫자 확인 실패: ${err.message}`)
+  }
 
   // Step 3~5 — 음성 합성·저장·발송.
   // skipAudio면 전부 건너뛰고 audio_url=null로 로그만 남긴다.
@@ -145,7 +154,7 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
   logger.info(`${userTag} [8/8] Saving selection report`)
   try {
     const { buildSelectionReport } = await import('./selection-report.js')
-    const md = buildSelectionReport({ report: selectionReport, articles, userId, date, dateLabel })
+    const md = buildSelectionReport({ report: selectionReport, articles, userId, date, dateLabel, unsupportedNumbers })
     const { writeFileSync, mkdirSync } = await import('fs')
     const { join } = await import('path')
     const repDir = join(process.cwd(), 'briefings', '_reports')

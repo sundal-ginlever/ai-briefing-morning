@@ -2,7 +2,15 @@
 // 브리핑 선정 검증 리포트(md) 생성.
 // pool-reader가 모은 선정 메타데이터를 사람이 읽기 쉬운 리포트로 변환.
 
-export function buildSelectionReport({ report, articles = [], userId, date, dateLabel }) {
+/** 대본의 숫자 확인 결과. null이면 확인하지 않은 것. 영어로 풀어 쓴 숫자까지만 읽으므로 참고용이다. */
+function addNumberCheck(lines, unsupportedNumbers) {
+  if (!unsupportedNumbers) return
+  lines.push(unsupportedNumbers.length > 0
+    ? `- ⚠️ 대본의 숫자 중 기사 자료에 없는 것: ${unsupportedNumbers.join(', ')} (대본 확인 필요)`
+    : `- ✓ 대본의 숫자는 모두 기사 자료에 있음`)
+}
+
+export function buildSelectionReport({ report, articles = [], userId, date, dateLabel, unsupportedNumbers = null }) {
   const userTag = userId ? userId.slice(0, 8) : 'default'
   const lines = []
 
@@ -23,6 +31,7 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
     articles.forEach((a, i) => lines.push(`${i + 1}. ${a.title} — ${a.source || '?'}`))
     lines.push('')
     lines.push(`> 🚨 Pool 경로가 아니므로 키워드/우선순위 선정 검증이 불가합니다. 수집기(collect) 동작을 점검하세요.`)
+    addNumberCheck(lines, unsupportedNumbers)
     return lines.join('\n')
   }
 
@@ -115,6 +124,8 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
   } else if (kws.length > 0) {
     lines.push(`- △ 키워드 선정이 일부만 작동 (Pool에 관심 주제 기사가 적을 수 있음)`)
   }
+
+  addNumberCheck(lines, unsupportedNumbers)
 
   return lines.join('\n')
 }

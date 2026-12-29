@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { REPO, fakeHttp, fakeSmtp, runNode, smtpEnv } from './helpers.js'
 
@@ -14,10 +14,10 @@ const user = id => ({
   a_user_profiles: { id, email: 'u@example.com', is_active: true },
 })
 
-async function run(t, { users = [user(A)], insert = () => ({ status: 201, body: { id: 1 } }), settings, check }) {
+async function run(t, { users = [user(A)], insert = () => ({ status: 201, body: { id: 1 } }), settings, check, script = 'Good morning.' }) {
   const smtp = await fakeSmtp()
   const http = await fakeHttp((req, url, body) => {
-    if (url.pathname === '/api/chat') return { body: { message: { content: 'Good morning.' } } }
+    if (url.pathname === '/api/chat') return { body: { message: { content: script } } }
     if (url.pathname.endsWith('/a_user_settings')) return settings ?? { body: users }
     if (url.pathname.endsWith('/a_news_pool')) {
       return { body: [{ title: 'AI news', description: 'd', source_name: 's', url: 'https://e.com/1', published_at: null }] }
@@ -33,7 +33,9 @@ async function run(t, { users = [user(A)], insert = () => ({ status: 201, body: 
     SUPABASE_URL: http.url, SUPABASE_SERVICE_KEY: 'k', OLLAMA_BASE_URL: http.url, SKIP_AUDIO: 'true', ...smtpEnv(smtp),
   } })
   const dir = join(r.cwd, 'briefings')
-  return { ...r, mails: smtp.mails, md: existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.md')) : [] }
+  const reports = join(dir, '_reports')
+  const report = existsSync(reports) ? readdirSync(reports).map(f => readFileSync(join(reports, f), 'utf8')).join('\n') : ''
+  return { ...r, report, mails: smtp.mails, md: existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.md')) : [] }
 }
 
 test('저장에 성공하면 MD를 쓰고 0으로 끝난다', async t => {
@@ -41,6 +43,15 @@ test('저장에 성공하면 MD를 쓰고 0으로 끝난다', async t => {
   assert.equal(r.code, 0, r.out)
   assert.equal(r.md.length, 1)
   assert.equal(r.mails.length, 0)
+})
+
+test('자료에 없는 숫자가 있어도 브리핑은 나가고 로그와 리포트에 남는다', async t => {
+  const r = await run(t, { script: 'AI news grew thirty percent.' })
+  assert.equal(r.code, 0, r.out)
+  assert.equal(r.md.length, 1)
+  assert.equal(r.mails.length, 0)
+  assert.match(r.out, /기사 자료에 없는 숫자: thirty/)
+  assert.match(r.report, /자료에 없는 것: thirty/)
 })
 
 test('DB 저장이 실패하면 MD 없이 알림을 보내고 1로 끝난다', async t => {

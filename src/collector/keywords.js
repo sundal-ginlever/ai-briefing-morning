@@ -48,32 +48,37 @@ export function keywordMatches(text, keyword, contextText = text) {
 }
 
 /**
- * 키워드를 찾을 기사 본문(제목+설명)에서 구글 뉴스가 붙인 매체 이름을 뺀다.
- * 매체 이름 "DeFi Rate" 때문에 미식축구 기사가 DeFi로 매칭된 적이 있다(2026-12-28 풀).
+ * 구글 뉴스 기사를 제목·매체 이름·나머지 설명으로 나눈다.
+ * 키워드 매칭(매체 이름 "DeFi Rate"의 미식축구 기사가 DeFi로 걸린 적이 있음)과 대본 자료에 쓴다.
  *
  * 구글 뉴스 제목은 "제목 - 매체", 설명은 "제목 매체 …"로 시작한다. 제목이나 매체 이름에
  * " - "가 들어 있어도 되도록 설명과 맞는 위치에서 자르고, 맞는 곳이 없으면 마지막 " - "에서 자른다.
- * 구글 뉴스가 아닌 기사는 그대로 둔다.
+ * 구글 뉴스가 아닌 기사는 그대로 두고 출처를 매체로 본다.
  */
-function textWithoutPublisher({ title, description, source_name: source }) {
+export function splitPublisher({ title, description, source_name: source }) {
   title = title || ''
   description = description || ''
-  if (!/^Google News\b/.test(source || '')) return `${title} ${description}`
+  if (!/^Google News\b/.test(source || '')) return { headline: title, publisher: source || '', body: description }
 
   const squash = s => s.replace(/\s+/g, ' ').trim()
   const desc = squash(description)
   for (let i = title.indexOf(' - '); i > 0; i = title.indexOf(' - ', i + 1)) {
     const lead = squash(`${title.slice(0, i)} ${title.slice(i + 3)}`)
-    if (desc === lead || desc.startsWith(`${lead} `)) return `${title.slice(0, i)} ${desc.slice(lead.length)}`
+    if (desc === lead || desc.startsWith(`${lead} `)) {
+      return { headline: title.slice(0, i), publisher: title.slice(i + 3), body: desc.slice(lead.length).trim() }
+    }
   }
   const last = title.lastIndexOf(' - ')
-  return `${last > 0 ? title.slice(0, last) : title} ${description}`
+  return last > 0
+    ? { headline: title.slice(0, last), publisher: title.slice(last + 3), body: description }
+    : { headline: title, publisher: '', body: description }
 }
 
 /** 기사(제목+설명)가 키워드에 맞는지. 매체 이름은 키워드로 세지 않고 문맥으로만 쓴다. */
 export function articleMatches(article, keyword) {
+  const { headline, body } = splitPublisher(article)
   return keywordMatches(
-    textWithoutPublisher(article), keyword, `${article.title || ''} ${article.description || ''}`
+    `${headline} ${body}`, keyword, `${article.title || ''} ${article.description || ''}`
   )
 }
 

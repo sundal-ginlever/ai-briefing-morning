@@ -161,6 +161,7 @@ test('풀 선정: 최신 고교 스포츠 TVL 기사가 있어도 defi 슬롯은
 
   process.env.SUPABASE_URL = sb.url
   process.env.SUPABASE_SERVICE_KEY = 'test-key'
+  process.env.PUBLISHER_FEEDS = 'off'
   const { fetchArticlesFromPool } = await import('../src/collector/pool-reader.js')
 
   const keywords = ['AI', 'bitcoin', 'ethereum', 'palantir', 'Anduril', 'erebor', 'semiconductor', 'Bitmine', 'DeFi', 'TVL']

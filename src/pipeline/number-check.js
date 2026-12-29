@@ -51,6 +51,12 @@ function wordNumbers(text) {
   const isNumber = w => w in UNITS || w in TENS
   // 날짜 "twenty-ninth"는 29로 읽는다. 홀로 쓰인 서수(first up)는 숫자로 보지 않는다.
   const cardinal = text.toLowerCase().replace(/(?<=\b[a-z]+ty-)[a-z]+/g, w => Object.keys(UNITS)[ORDINALS[w]] ?? w)
+    // "thirteen dollars and forty-eight cents"는 13.48. 다섯 센트는 "zero five"로 읽어야 자리가 맞는다
+    .replace(/\bdollars?,? and ([a-z]+(?:[\s-][a-z]+)?) cents?\b/g, (whole, words) => {
+      const cents = wordsToValue(words.split(/[\s-]/).filter(w => w in UNITS || w in TENS))
+      const names = Object.keys(UNITS)
+      return cents > 0 && cents < 100 ? `point ${names[Math.floor(cents / 10)]} ${names[cents % 10]} dollars` : whole
+    })
   const tokens = [...cardinal.matchAll(/[a-z]+|[^a-z\s-]+/g)].map(m => m[0])
   const out = []
   for (let i = 0; i < tokens.length; i++) {

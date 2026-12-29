@@ -42,6 +42,9 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
   lines.push(`## 1. 수집 현황 (최근 24시간 Pool)`)
   lines.push(`- Pool 전체 기사: **${r.poolTotal ?? 0}개**`)
   lines.push(`- 지난 7일 중복 제외 대상: ${r.excludedDuplicates ?? 0}개`)
+  if (r.feedArticles !== undefined) {
+    lines.push(`- 매체 RSS 기사: ${r.feedArticles}개${r.feedFailed?.length ? ` (읽지 못한 매체: ${r.feedFailed.join(', ')})` : ''}`)
+  }
   if (r.maxAgeDays) {
     lines.push(`- 발행 ${r.maxAgeDays}일 초과로 제외: ${r.staleExcluded ?? 0}개`)
     if (r.undatedCount > 0) lines.push(`- 발행일 확인 불가(없음·오류·미래): ${r.undatedCount}개 — 제외하지 않고 뒤로 미룸`)
@@ -103,6 +106,7 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
       if (s.undated) tag += ' · 발행일 확인 불가'
       lines.push(`${i + 1}. **${s.title}**`)
       lines.push(`   - 출처: ${s.source || '?'} · 선정경로: ${tag}`)
+      if (s.material) lines.push(`   - 자료: ${s.material.kind === 'rss-body' ? '매체 RSS 본문 앞부분' : '매체 RSS 요약'} ${s.material.chars}자`)
     })
   }
   lines.push('')

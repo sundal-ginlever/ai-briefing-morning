@@ -64,10 +64,12 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
   logger.info(`${userTag} [1/8] Fetching news`)
   let articles
   let selectionReport = null
+  let excerpts = new Map()   // 기사 글은 대본 생성과 숫자 확인에만 쓰고 저장·로그에 넣지 않는다
   try {
     const poolResult = await fetchArticlesFromPool(userId, newsOpts.keywords, newsOpts.pageSize ?? 5, override)
     articles        = poolResult.articles
     selectionReport = poolResult.report
+    excerpts        = poolResult.excerpts
     if (articles.length > 0) {
       logger.info(`${userTag} Using ${articles.length} articles from news pool`)
     } else {
@@ -88,12 +90,13 @@ export async function runPipeline({ userId = null, override = {}, forceDate = nu
 
   // Step 2
   logger.info(`${userTag} [2/8] Generating script`)
-  const script = await generateScript(articles, override)
+  const script = await generateScript(articles, override, excerpts)
   logger.info(`${userTag} Script: "${script.slice(0,80)}..."`)
   // 경고만 한다 — 검사가 틀려도 브리핑은 나가야 한다
   let unsupportedNumbers = null
   try {
-    unsupportedNumbers = findUnsupportedNumbers(script, articles)
+    unsupportedNumbers = findUnsupportedNumbers(script,
+      articles.map(a => ({ ...a, description: `${a.description || ''} ${excerpts.get(a.url)?.text || ''}` })))
     if (unsupportedNumbers.length > 0) logger.warn(`${userTag} 기사 자료에 없는 숫자: ${unsupportedNumbers.join(', ')}`)
   } catch (err) {
     logger.warn(`${userTag} 숫자 확인 실패: ${err.message}`)

@@ -55,6 +55,7 @@ test('숫자 확인: 표기가 달라도 같은 값이면 통과한다', () => {
   ok('a gain of twenty two hundred fifteen percent', 'Surged 2,215%')
   ok('in twenty twenty-six, and nineteen ninety-nine', 'from 1999 to 2026')
   ok('December twenty-ninth through thirtieth. First up', 'December 29-30')
+  ok('thirteen dollars and forty-eight cents, then two dollars and five cents', 'from $13.48 to $2.05')
   ok('It is one of the 5 largest', 'five largest')
   ok('six point one two million Ethereum', 'about 6.12 million ETH')
 })

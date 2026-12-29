@@ -65,7 +65,7 @@ export async function fakeSmtp() {
 /** 실제 .env가 섞이지 않게 빈 폴더와 깨끗한 환경변수로 스크립트를 실행한다. */
 export function runNode(script, { args = [], env = {}, cwd = tempDir() } = {}) {
   return new Promise(resolve => {
-    const proc = spawn(process.execPath, [script, ...args], { cwd, env: { PATH: process.env.PATH, ...env } })
+    const proc = spawn(process.execPath, [script, ...args], { cwd, env: { PATH: process.env.PATH, PUBLISHER_FEEDS: 'off', ...env } })
     let out = ''
     proc.stdout.on('data', c => { out += c })
     proc.stderr.on('data', c => { out += c })

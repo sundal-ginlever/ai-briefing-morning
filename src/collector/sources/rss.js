@@ -101,7 +101,10 @@ function toIsoDate(pubDate) {
   return (Number.isNaN(d.getTime()) ? new Date() : d).toISOString()
 }
 
-const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+const NAMED_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…',
+}
 
 /** XML/HTML 엔티티를 한 단계만 푼다. 모르는 엔티티는 그대로 둔다. */
 function decodeEntities(text) {
@@ -116,8 +119,10 @@ function decodeEntities(text) {
  * RSS description은 대개 HTML 조각이다(구글 뉴스는 긴 링크 태그가 대부분).
  * 태그와 URL이 LLM 프롬프트와 키워드 매칭에 섞이지 않게 글자만 남긴다.
  */
-function htmlToText(html) {
-  return decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
+export function htmlToText(html) {
+  // 화면에 본문으로 보이지 않는 부분은 내용째 뺀다
+  const visible = html.replace(/<(script|style|figure|figcaption|aside|table)\b[\s\S]*?<\/\1>/gi, ' ')
+  return decodeEntities(visible.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
 }
 
 export function parseRSSItems(xml) {
@@ -131,6 +136,7 @@ export function parseRSSItems(xml) {
       link:        extractTag(block, 'link'),
       description: htmlToText(extractTag(block, 'description')),
       pubDate:     extractTag(block, 'pubDate'),
+      content:     extractTag(block, 'content:encoded'),   // HTML 원문. 매체 RSS에만 있다
     })
   }
   return items

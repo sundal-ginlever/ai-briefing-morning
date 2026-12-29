@@ -91,6 +91,8 @@ export const config = {
     to:   optional('EMAIL_TO'),
     from: optional('EMAIL_FROM'),
   },
+  // 매체 RSS에서 기사 요약을 읽어 대본에 쓸지. 'off'면 제목 위주로만 만든다
+  publisherFeeds: optional('PUBLISHER_FEEDS', 'on') !== 'off',
   briefing: {
     language:       optional('BRIEFING_LANGUAGE',       'English'),
     // 총 길이 상한 3분(채워야 할 목표가 아님). 기사당 상한은 여기서 파생시키므로(llm.js) 따로 두지 않는다 —

@@ -21,6 +21,7 @@ const sb = await fakeHttp((req, url) => {
 test.after(() => sb.close())
 process.env.SUPABASE_URL = sb.url
 process.env.SUPABASE_SERVICE_KEY = 'test-key'
+process.env.PUBLISHER_FEEDS = 'off'
 const { fetchArticlesFromPool, splitByFreshness, MAX_ARTICLE_AGE_DAYS } = await import('../src/collector/pool-reader.js')
 
 const KEYWORDS = ['AI', 'bitcoin', 'palantir', 'erebor', 'DeFi', 'TVL']

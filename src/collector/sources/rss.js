@@ -116,7 +116,7 @@ function decodeEntities(text) {
  * RSS description은 대개 HTML 조각이다(구글 뉴스는 긴 링크 태그가 대부분).
  * 태그와 URL이 LLM 프롬프트와 키워드 매칭에 섞이지 않게 글자만 남긴다.
  */
-function htmlToText(html) {
+export function htmlToText(html) {
   return decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
 }
 
@@ -134,6 +134,24 @@ export function parseRSSItems(xml) {
     })
   }
   return items
+}
+
+/** RSS와 Atom을 함께 읽는다. 설명은 HTML 그대로 돌려준다 (허용 출처용, permitted.js). */
+export function parseFeedItems(xml) {
+  return [...xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/g)].map(([, kind, block]) => {
+    const atom = kind === 'entry'
+    const tag  = name => extractTag(block.replace(new RegExp(`<${name}\\s[^>]*>`, 'g'), `<${name}>`), name)
+    const link = atom
+      ? decodeEntities((block.match(/<link\b(?=[^>]*rel="alternate")[^>]*href="([^"]*)"/) ?? block.match(/<link\b[^>]*href="([^"]*)"/))?.[1] ?? '')
+      : tag('link')
+    return {
+      title:       htmlToText(tag('title')),
+      link,
+      description: atom ? tag('content') || tag('summary') : tag('description'),
+      pubDate:     atom ? tag('published') || tag('updated') : tag('pubDate'),
+      author:      atom ? '' : htmlToText(tag('dc:creator')),
+    }
+  })
 }
 
 function extractTag(block, tag) {

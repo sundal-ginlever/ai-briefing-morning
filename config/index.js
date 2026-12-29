@@ -17,6 +17,7 @@ function optional(key, defaultValue = '') {
 const VALID_LLM_PROVIDERS = ['openai', 'gemini', 'ollama']
 const VALID_TTS_PROVIDERS = ['openai', 'google', 'gemini', 'none']
 const VALID_STORAGE       = ['supabase', 'local']
+const VALID_SOURCES       = ['current', 'compare', 'permitted']
 const VALID_EMAIL         = ['smtp', 'none']
 
 function validateChoice(key, value, valid) {
@@ -25,6 +26,7 @@ function validateChoice(key, value, valid) {
   return value
 }
 
+const newsSources     = validateChoice('BRIEFING_SOURCES', process.env.BRIEFING_SOURCES || 'current', VALID_SOURCES)
 const llmProvider     = validateChoice('LLM_PROVIDER',     optional('LLM_PROVIDER',     'gemini'), VALID_LLM_PROVIDERS)
 const ttsProvider     = validateChoice('TTS_PROVIDER',     optional('TTS_PROVIDER',     'openai'), VALID_TTS_PROVIDERS)
 const storageProvider = validateChoice('STORAGE_PROVIDER', optional('STORAGE_PROVIDER', 'local'),  VALID_STORAGE)
@@ -35,6 +37,9 @@ export const config = {
     // 지연 평가 — 뉴스를 실제로 가져올 때만 강제한다.
     // 맥미니 로컬 TTS 워커처럼 뉴스와 무관한 진입점이 이 키 없이도 돌아야 하기 때문.
     get apiKey() { return required('NEWS_API_KEY') },
+    // current: 기존 출처 / compare: 기존 출처로 방송하고 새 출처의 선정을 리포트에만 남김 / permitted: 새 출처로 방송
+    sources:     newsSources,
+    gnewsApiKey: optional('GNEWS_API_KEY').trim(),
     country:    optional('NEWS_COUNTRY',    'us'),
     categories: optional('NEWS_CATEGORIES', 'general,technology').split(',').map(c => c.trim()),
     keywords:   optional('NEWS_KEYWORDS', '').split(',').map(k => k.trim()).filter(Boolean),

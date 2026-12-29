@@ -10,6 +10,31 @@ function addNumberCheck(lines, unsupportedNumbers) {
     : `- ✓ 대본의 숫자는 모두 기사 자료에 있음`)
 }
 
+/** 출처별로 읽은 기사 수. null은 읽기 실패 */
+function sourceCountsLine(counts) {
+  return `- 출처별 기사: ${Object.entries(counts).map(([name, n]) => `${name} ${n ?? '실패 ⚠️'}`).join(', ')}`
+}
+
+/** 새 출처만 썼다면 골랐을 기사 (BRIEFING_SOURCES=compare). 방송에는 쓰이지 않는다. */
+function addComparison(lines, c) {
+  if (!c) return
+  lines.push('', `## 🔍 새 출처 비교 (방송에는 쓰지 않음)`)
+  if (c.error) {
+    lines.push(`- 비교 실패: ${c.error}`)
+    return
+  }
+  lines.push(sourceCountsLine(c.sourceCounts))
+  if (!('GNews' in c.sourceCounts)) lines.push(`- GNEWS_API_KEY가 없어 GNews는 빠짐`)
+  lines.push(`- 주제 자리를 채운 기사: **${c.stage1Count}개**`, '')
+  c.selected.forEach((s, i) => {
+    const how = s.slotKeyword
+      ? `슬롯[${s.selectedBy.slice('slot:'.length)}] → "${s.slotKeyword}"`
+      : (s.selectedBy === 'stale-fill' ? '오래된 기사로 채움' : '빈자리 채움(실제 방송에서는 AI가 고름)')
+    lines.push(`${i + 1}. [${s.title}](${s.url})`, `   - 출처: ${s.source} · ${how}`)
+  })
+  if (c.selected.length === 0) lines.push(`- (고를 기사가 없음)`)
+}
+
 export function buildSelectionReport({ report, articles = [], userId, date, dateLabel, unsupportedNumbers = null }) {
   const userTag = userId ? userId.slice(0, 8) : 'default'
   const lines = []
@@ -32,6 +57,7 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
     lines.push('')
     lines.push(`> 🚨 Pool 경로가 아니므로 키워드/우선순위 선정 검증이 불가합니다. 수집기(collect) 동작을 점검하세요.`)
     addNumberCheck(lines, unsupportedNumbers)
+    addComparison(lines, report.comparison)
     return lines.join('\n')
   }
 
@@ -39,7 +65,8 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
   const kws = r.keywords || []
 
   // ── 1. 수집 현황 ────────────────────────────────────────────────────────
-  lines.push(`## 1. 수집 현황 (최근 24시간 Pool)`)
+  lines.push(r.sourceCounts ? `## 1. 수집 현황 (허용 출처)` : `## 1. 수집 현황 (최근 24시간 Pool)`)
+  if (r.sourceCounts) lines.push(sourceCountsLine(r.sourceCounts))
   lines.push(`- Pool 전체 기사: **${r.poolTotal ?? 0}개**`)
   lines.push(`- 지난 7일 중복 제외 대상: ${r.excludedDuplicates ?? 0}개`)
   if (r.maxAgeDays) {
@@ -126,6 +153,7 @@ export function buildSelectionReport({ report, articles = [], userId, date, date
   }
 
   addNumberCheck(lines, unsupportedNumbers)
+  addComparison(lines, r.comparison)
 
   return lines.join('\n')
 }

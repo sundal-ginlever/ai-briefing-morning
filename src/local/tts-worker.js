@@ -20,6 +20,7 @@ import { config }           from '../../config/index.js'
 import { logger }           from '../utils/logger.js'
 import { saveAudio }        from '../providers/storage.js'
 import { sendBriefingEmail, sendFailureAlert } from '../providers/email.js'
+import { buildCredits } from '../utils/credits.js'
 import { getPendingAudioLogs, updateLogAudio, getRecipientEmail, getLogById } from '../providers/db.js'
 import { readableFromSlug, todaySlug } from '../utils/date.js'
 import { deliverMail, retryPendingMail } from './pending-mail.js'
@@ -244,7 +245,7 @@ async function sendRowMail(row) {
   if (!to) throw new Error('수신 이메일을 찾을 수 없음')
   const headlines = Array.isArray(row.articles) ? row.articles.map(a => a.title).filter(Boolean) : []
   await sendBriefingEmail({
-    audioUrl: row.audio_url, script: row.script, headlines,
+    audioUrl: row.audio_url, script: row.script, headlines, credits: buildCredits(row.articles),
     date: readableFromSlug(row.date), to,
   })
 }

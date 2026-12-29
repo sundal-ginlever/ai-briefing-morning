@@ -136,6 +136,11 @@ button.copied { background: var(--green) }
   color: var(--muted); font-size: 14px; white-space: pre-wrap;
 }
 
+.ep-sources { margin-top: 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
+.ep-sources ul { margin: 4px 0; padding-left: 18px }
+.ep-sources p { margin: 0 }
+.ep-sources a { color: inherit }
+
 .state { color: var(--muted); font-size: 14px; padding: 20px 0 }
 
 footer {

@@ -61,7 +61,7 @@ export async function getUserSettings(userId) {
 
 /**
  * 특정 사용자의 브리핑 히스토리 조회.
- * Phase 3: articles(대량 JSON)를 제외하여 응답 크기 최소화.
+ * articles는 출처 표시(utils/credits.js)에만 쓴다. 공개 응답에 그대로 싣지 말 것.
  * @param {string} userId
  * @param {number} limit
  */
@@ -69,7 +69,7 @@ export async function getBriefingHistory(userId, limit = 30) {
   const sb = getSupabase()
   const { data, error } = await sb
     .from('a_briefing_logs')
-    .select('id, date, script, audio_url, llm_provider, tts_provider, duration_ms, created_at')
+    .select('id, date, script, articles, audio_url, llm_provider, tts_provider, duration_ms, created_at')
     .eq('user_id', userId)
     // 공개 페이지·피드 전용 조회라 음성이 있는 회차만 센다. 음성 없는 행(TTS 대기·실패)이
     // limit을 차지하면 목록과 피드의 회차 수가 줄어든다.

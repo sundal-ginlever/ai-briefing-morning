@@ -98,11 +98,11 @@ export const config = {
   },
   briefing: {
     language:       optional('BRIEFING_LANGUAGE',       'English'),
-    // 총 길이 상한 3분(채워야 할 목표가 아님). 기사당 상한은 여기서 파생시키므로(llm.js) 따로 두지 않는다 —
+    // 총 길이 3분. 기사당 목표는 여기서 파생시키므로(llm.js) 따로 두지 않는다 —
     // 총합과 기사당을 각각 설정하던 시절 DB(120s)와 env(기사당 40s)가 어긋나
     // "총 120초인데 기사당 40초×5" 라는 모순된 프롬프트가 나갔던 전례가 있다.
     targetSeconds:  parseInt(optional('BRIEFING_TARGET_SECONDS', '180'), 10),
-    // 인사+마무리에 배정하는 고정 여유. 기사당 상한 = (총 상한 - 이 값) / 기사수
+    // 인사+마무리에 배정하는 고정 여유. 기사당 = (총목표 - 이 값) / 기사수
     introOutroSeconds: parseInt(optional('BRIEFING_INTRO_OUTRO_SECONDS', '30'), 10),
   },
 }

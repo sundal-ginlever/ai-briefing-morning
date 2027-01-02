@@ -12,7 +12,7 @@
 // 실행: node src/local/tts-worker.js [--days=3] [--dry-run]
 //       node src/local/tts-worker.js --check-gpu   (GPU·메모리 측정값만 출력, 음성 생성 없음)
 
-import { spawn, execFileSync } from 'child_process'
+import { execFileSync } from 'child_process'
 import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync } from 'fs'
 import { join, dirname }    from 'path'
 import { fileURLToPath }    from 'url'
@@ -24,9 +24,15 @@ import { buildCredits } from '../utils/credits.js'
 import { getPendingAudioLogs, updateLogAudio, getRecipientEmail, getLogById } from '../providers/db.js'
 import { readableFromSlug, todaySlug } from '../utils/date.js'
 import { deliverMail, retryPendingMail } from './pending-mail.js'
+import { runRelay, killActiveRelay, stopLeftoverRelay } from './relay.js'
+import { clearSegments, pruneSegments } from './segments.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
+// 락·임시 파일·세그먼트 보관 위치. 테스트가 실제 작업 폴더를 건드리지 않게 바꿀 수 있다.
+const STATE_DIR = process.env.TTS_STATE_DIR || REPO_ROOT
+const SEGMENTS_DIR = join(STATE_DIR, '.tts-segments')
+const RELAY_PID    = join(STATE_DIR, '.tts-relay.pid')
 
 const days     = parseInt(process.argv.find(a => a.startsWith('--days='))?.split('=')[1] ?? '3', 10)
 const isDryRun = process.argv.includes('--dry-run')
@@ -89,7 +95,7 @@ const GPU = {
   busyPct:    parseInt(process.env.VIBEVOICE_GPU_BUSY_PCT ?? '20', 10),
   minFreePct: parseInt(process.env.VIBEVOICE_MIN_FREE_PCT ?? '40', 10),  // 정상 회차는 시작 시 70% 이상
   samples:    5,      // 순간값이 크게 튀므로(유휴 중에도 78% 관측) 중앙값을 쓴다
-  sampleMs:   2000,
+  sampleMs:   parseInt(process.env.VIBEVOICE_GPU_SAMPLE_MS ?? '2000', 10),
 }
 
 /** GPU 사용률(%). 읽지 못하면 null. */
@@ -186,10 +192,11 @@ function assertRuntime() {
   if (!existsSync(VV.voicesDir)) throw new Error(`VIBEVOICE_VOICES_DIR 없음: ${VV.voicesDir}`)
 }
 
-/** 파이썬 릴레이 실행 → WAV 경로와 요약 반환. 타임아웃 시 강제 종료. */
-function runRelay(scriptPath, outPath) {
-  return new Promise((resolve, reject) => {
-    const args = [
+/** 회차 한 건 합성. 끝난 세그먼트는 segmentsDir에 남아 다음 회차가 이어서 만든다. */
+function synthesizeRow(row, scriptPath, outPath, segmentsDir) {
+  return runRelay({
+    python: VV.python,
+    args: [
       join(REPO_ROOT, 'scripts', 'vibevoice_relay.py'),
       '--script', scriptPath,
       '--out',    outPath,
@@ -197,37 +204,12 @@ function runRelay(scriptPath, outPath) {
       '--voices-dir', VV.voicesDir,
       '--anchor', VV.anchor,
       '--body',   VV.body,
-    ]
-    const proc = spawn(VV.python, args, {
-      env: { ...process.env, TOKENIZERS_PARALLELISM: 'false' },
-    })
-
-    let summary = null
-    let stderr  = ''
-    const timer = setTimeout(() => {
-      proc.kill('SIGKILL')
-      reject(new Error(`VibeVoice 타임아웃 (${VV.timeoutMs / 60000}분) — 스왑 스래싱 의심`))
-    }, VV.timeoutMs)
-
-    proc.stdout.on('data', chunk => {
-      for (const line of String(chunk).split('\n')) {
-        if (!line.trim()) continue
-        if (line.startsWith('RELAY_RESULT ')) {
-          try { summary = JSON.parse(line.slice('RELAY_RESULT '.length)) } catch { /* 무시 */ }
-        } else {
-          logger.info(`  ${line.trim()}`)
-        }
-      }
-    })
-    proc.stderr.on('data', c => { stderr += String(c) })
-
-    proc.on('error', e => { clearTimeout(timer); reject(e) })
-    proc.on('close', code => {
-      clearTimeout(timer)
-      if (code !== 0) return reject(new Error(`VibeVoice 종료코드 ${code}: ${stderr.slice(-500)}`))
-      if (!summary)   return reject(new Error('VibeVoice 결과 요약 없음'))
-      resolve(summary)
-    })
+      '--segments-dir', segmentsDir,
+      '--date',   row.date,
+      '--user',   row.user_id ?? '',
+    ],
+    timeoutMs: VV.timeoutMs,
+    pidFile:   RELAY_PID,
   })
 }
 
@@ -251,7 +233,7 @@ async function sendRowMail(row) {
 }
 
 const mailDeps = {
-  file:     join(REPO_ROOT, '.pending-mail.json'),
+  file:     join(STATE_DIR, '.pending-mail.json'),
   send:     sendRowMail,
   fetchRow: getLogById,
   alert:    sendFailureAlert,
@@ -262,18 +244,19 @@ async function processLog(row) {
   const userTag = row.user_id ? `[user:${row.user_id.slice(0, 8)}]` : '[default]'
   logger.info(`${userTag} ${row.date} 음성 생성 시작`)
 
-  const tmpDir = join(REPO_ROOT, '.tts-tmp')
+  const tmpDir = join(STATE_DIR, '.tts-tmp')
   mkdirSync(tmpDir, { recursive: true })
   const base       = `${row.user_id ? row.user_id.slice(0, 8) : 'default'}-${row.date}`
   const scriptPath = join(tmpDir, `${base}.txt`)
   const wavPath    = join(tmpDir, `${base}.wav`)
+  const segmentsDir = join(SEGMENTS_DIR, base)
   let mp3Path      = null
 
   try {
     writeFileSync(scriptPath, row.script, 'utf8')
 
-    const summary = await runRelay(scriptPath, wavPath)
-    logger.info(`${userTag} 오디오 ${summary.duration_sec}초 / 생성 ${summary.generate_sec}초 / RTF ${summary.rtf}x / 보이스 ${summary.voices.join(',')}`)
+    const summary = await synthesizeRow(row, scriptPath, wavPath, segmentsDir)
+    logger.info(`${userTag} 오디오 ${summary.duration_sec}초 / 생성 ${summary.generate_sec}초 / RTF ${summary.rtf}x / 재사용 ${summary.reused}/${summary.segments} / 보이스 ${summary.voices.join(',')}`)
 
     if (isDryRun) {
       logger.info(`${userTag} DRY RUN — 업로드/발송 생략 (${wavPath})`)
@@ -287,6 +270,7 @@ async function processLog(row) {
     // 업로드가 끝나면 곧바로 audio_url을 채운다.
     // 이메일 실패로 재실행되더라도 음성을 다시 만들지 않게 하기 위함(6~9분 낭비 방지).
     await updateLogAudio(row.id, audioUrl, 'vibevoice', Math.round(summary.duration_sec * 1000))
+    clearSegments(segmentsDir)
 
     // 메일이 실패하면 .pending-mail.json에 남아 다음 회차가 메일만 다시 보낸다
     await deliverMail({ ...row, audio_url: audioUrl }, mailDeps)
@@ -300,7 +284,7 @@ async function processLog(row) {
 
 // 중복 실행 방지 — 워커 두 개가 겹치면 모델이 두 벌 올라가 스왑이 터진다.
 // 여러 시각에 크론을 걸어 따라잡기를 노리므로 락이 반드시 필요하다.
-const LOCK = join(REPO_ROOT, '.tts-worker.lock')
+const LOCK = join(STATE_DIR, '.tts-worker.lock')
 let lockHeld = false
 
 function acquireLock() {
@@ -334,6 +318,8 @@ async function main() {
     logger.info('[tts-worker] 다른 인스턴스가 실행 중 — 종료')
     return
   }
+  pruneSegments(SEGMENTS_DIR)
+
   // GPU가 필요 없으므로 음성 대기열·자원 확인보다 먼저 처리한다
   if (!isDryRun) await retryPendingMail(mailDeps)
 
@@ -345,6 +331,17 @@ async function main() {
     return
   }
   logger.info(`[tts-worker] ${pending.length}건 발견`)
+
+  // 이전 회차의 파이썬이 남아 있으면 모델이 두 벌 올라간다 — 먼저 확실히 없앤다
+  if (!(await stopLeftoverRelay(RELAY_PID))) {
+    const row = pending[pending.length - 1]
+    logger.error('[tts-worker] 이전 VibeVoice 프로세스가 종료되지 않음 — 이번 회차 건너뜀')
+    await sendFailureAlert({
+      userId: row.user_id, date: row.date,
+      errorMessage: '이전 VibeVoice 프로세스가 종료되지 않아 음성 생성을 건너뜀. 다음 예약 시각에 다시 시도합니다.',
+    }).catch(() => {})
+    return
+  }
 
   // 처리할 게 있을 때만 Ollama 상태를 확인한다 (없으면 기다릴 이유가 없음)
   if (!(await waitForOllamaIdle())) return
@@ -379,13 +376,14 @@ async function main() {
           ? `음성은 완료, 메일 발송 실패: ${err.message}\n다음 예약 시각에 메일만 다시 보냅니다.`
           : `로컬 TTS 실패: ${err.message}`,
       }).catch(() => {})
+      if (err.relayAlive) break   // 파이썬이 아직 살아 있으면 다음 건을 시작하지 않는다
     }
   }
   logger.info(`[tts-worker] 완료 ok=${ok} fail=${fail}`)
 }
 
 // 어떤 경로로 끝나든 락은 반드시 푼다
-process.on('exit',   releaseLock)
+process.on('exit',   () => { killActiveRelay(); releaseLock() })
 process.on('SIGINT', () => { releaseLock(); process.exit(130) })
 process.on('SIGTERM',() => { releaseLock(); process.exit(143) })
 

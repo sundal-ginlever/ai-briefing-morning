@@ -10,14 +10,19 @@
   - 세그먼트가 짧아 컨텍스트도 짧음 → 단일화자 한 방보다 오히려 빠름
     (실측: 1화자 380초 vs 4화자 릴레이 355초)
 
+--segments-dir를 주면 끝난 세그먼트를 바로 저장하고, 다시 실행할 때 내용·보이스·모델·
+합성 설정이 모두 같은 것만 재사용한다. 세그먼트끼리는 이어지는 상태가 없고(보이스
+일관성은 매번 넣는 보이스 샘플이 만든다) 난수 시드도 고정하지 않으므로, 이어 만든
+결과와 한 번에 만든 결과는 만들어지는 방식이 같다.
+
 실행에는 vibevoice가 설치된 venv가 필요하다 (VIBEVOICE_PYTHON 참조).
 """
 import os, re, sys, json, time, argparse, pathlib
 import numpy as np
 import soundfile as sf
-import torch
-from vibevoice.modular.modeling_vibevoice_inference import VibeVoiceForConditionalGenerationInference
-from vibevoice.processor.vibevoice_processor import VibeVoiceProcessor
+import segment_store
+
+# torch·vibevoice는 합성할 세그먼트가 남아 있을 때만 불러온다 (load_model)
 
 SR = 24000
 
@@ -53,8 +58,25 @@ def split_segments(text):
     return [p.strip().replace("\n", " ") for p in re.split(r"\n\s*\n+", text.strip()) if p.strip()]
 
 
+def load_model(path, dtype, ddpm_steps):
+    import torch
+    from vibevoice.modular.modeling_vibevoice_inference import VibeVoiceForConditionalGenerationInference
+    from vibevoice.processor.vibevoice_processor import VibeVoiceProcessor
+
+    processor = VibeVoiceProcessor.from_pretrained(path)
+    model = VibeVoiceForConditionalGenerationInference.from_pretrained(
+        path, torch_dtype=getattr(torch, dtype), attn_implementation="sdpa", device_map=None,
+    )
+    model.to("mps")
+    model.eval()
+    model.set_ddpm_inference_steps(num_steps=ddpm_steps)
+    return processor, model
+
+
 def synthesize(processor, model, voice_path, text, cfg_scale):
     """단일 세그먼트 합성. (음성 numpy 배열, 소요초) 반환."""
+    import torch
+
     inputs = processor(
         text=[f"Speaker 1: {text}"],
         voice_samples=[[str(voice_path)]],
@@ -107,6 +129,9 @@ def main():
     # 되돌리려면 VIBEVOICE_DTYPE=float32.
     ap.add_argument("--dtype", choices=["float32", "float16", "bfloat16"],
                     default=os.environ.get("VIBEVOICE_DTYPE", "float16"))
+    ap.add_argument("--segments-dir", default="", help="완성된 세그먼트 보관 폴더 (비우면 보관 안 함)")
+    ap.add_argument("--date", default="", help="회차 날짜 (보관 키)")
+    ap.add_argument("--user", default="", help="사용자 ID (보관 키)")
     args = ap.parse_args()
 
     if not args.model:
@@ -129,41 +154,69 @@ def main():
     for i, (v, s) in enumerate(zip(assign, segments), 1):
         print(f"[relay]   {i}. {v:<7} {len(s):>4}자  {s[:48]}...", flush=True)
 
-    t0 = time.time()
-    processor = VibeVoiceProcessor.from_pretrained(args.model)
-    model = VibeVoiceForConditionalGenerationInference.from_pretrained(
-        args.model, torch_dtype=getattr(torch, args.dtype), attn_implementation="sdpa", device_map=None,
-    )
-    model.to("mps")
-    model.eval()
-    model.set_ddpm_inference_steps(num_steps=args.ddpm_steps)
-    load_sec = time.time() - t0
-    print(f"[relay] 모델 로드 {load_sec:.1f}초 (dtype={args.dtype})", flush=True)
+    # 저장해 둔 세그먼트 확인 — 키가 정확히 같고 파일이 온전한 것만 쓴다
+    paths, keys, ready = [], [], {}
+    if args.segments_dir:
+        voice_sha = {v: segment_store.file_sha256(voices_dir / VOICE_FILES[v]) for v in set(assign)}
+        for i, (voice, seg) in enumerate(zip(assign, segments), 1):
+            key = segment_store.segment_key(
+                date=args.date, user=args.user, index=i, text=seg,
+                voice=voice, voice_sha256=voice_sha[voice], model=args.model, dtype=args.dtype,
+                cfg_scale=args.cfg_scale, ddpm_steps=args.ddpm_steps, sample_rate=SR,
+            )
+            path = segment_store.segment_path(args.segments_dir, i, key)
+            keys.append(key)
+            paths.append(path)
+            samples = segment_store.load(path, key, SR)
+            if samples is not None:
+                ready[i] = np.frombuffer(samples, dtype=np.float32)
+            elif path.exists():
+                print(f"[relay] {i}/{len(segments)} 저장본이 손상되어 다시 합성", flush=True)
+        if ready:
+            print(f"[relay] 저장본 재사용 {len(ready)}/{len(segments)}개: {sorted(ready)}", flush=True)
+    reused = len(ready)
 
-    # 워밍업 — 실측 4회 연속 첫 세그먼트만 RTF가 2~3배 튀는 현상(4.0~7.3x vs
-    # 나머지 2.2~2.6x 균일) 확인. MPS 커널/디퓨전 샘플러가 첫 generate() 호출에서
-    # 아직 안정화되지 않은 것으로 보여, 결과를 버리는 짧은 예열 합성을 먼저
-    # 실행해 실제 첫 세그먼트가 "두 번째 호출"이 되도록 한다.
-    t0 = time.time()
-    _, warmup_gen = synthesize(
-        processor, model, voices_dir / VOICE_FILES[args.anchor],
-        "This is a brief warm-up pass.", args.cfg_scale,
-    )
-    print(f"[relay] 워밍업 완료 {time.time()-t0:.1f}초 (생성 {warmup_gen:.1f}초, 결과 폐기)", flush=True)
+    load_sec = warmup_gen = 0.0
+    if reused < len(segments):
+        t0 = time.time()
+        processor, model = load_model(args.model, args.dtype, args.ddpm_steps)
+        load_sec = time.time() - t0
+        print(f"[relay] 모델 로드 {load_sec:.1f}초 (dtype={args.dtype})", flush=True)
+
+        # 워밍업 — 실측 4회 연속 첫 세그먼트만 RTF가 2~3배 튀는 현상(4.0~7.3x vs
+        # 나머지 2.2~2.6x 균일) 확인. MPS 커널/디퓨전 샘플러가 첫 generate() 호출에서
+        # 아직 안정화되지 않은 것으로 보여, 결과를 버리는 짧은 예열 합성을 먼저
+        # 실행해 실제 첫 세그먼트가 "두 번째 호출"이 되도록 한다. 이어 만들 때도 똑같이 한다.
+        t0 = time.time()
+        _, warmup_gen = synthesize(
+            processor, model, voices_dir / VOICE_FILES[args.anchor],
+            "This is a brief warm-up pass.", args.cfg_scale,
+        )
+        print(f"[relay] 워밍업 완료 {time.time()-t0:.1f}초 (생성 {warmup_gen:.1f}초, 결과 폐기)", flush=True)
 
     chunks = []
     silence = np.zeros(int(SR * args.gap), dtype=np.float32)
     total_gen = 0.0
 
     for i, (voice, seg) in enumerate(zip(assign, segments), 1):
-        audio, gen = synthesize(processor, model, voices_dir / VOICE_FILES[voice], seg, args.cfg_scale)
-        total_gen += gen
+        if i in ready:
+            audio = ready[i]
+        else:
+            audio, gen = synthesize(processor, model, voices_dir / VOICE_FILES[voice], seg, args.cfg_scale)
+            total_gen += gen
+            dur = len(audio) / SR
+            print(f"[relay] {i}/{len(segments)} {voice:<7} 오디오 {dur:5.1f}초 / 생성 {gen:5.1f}초 / RTF {gen/dur if dur else 0:.2f}x", flush=True)
+            if args.segments_dir:
+                # 저장에 실패해도 이번 합성은 계속한다 (이어 만들기만 못 할 뿐)
+                try:
+                    if not segment_store.save(paths[i - 1], keys[i - 1], audio.tobytes(), SR):
+                        print(f"[relay] {i}/{len(segments)} 음성 값이 비정상이라 저장하지 않음", flush=True)
+                except OSError as e:
+                    print(f"[relay] {i}/{len(segments)} 저장 실패: {e}", flush=True)
 
         if chunks:
             chunks.append(silence)
         chunks.append(audio)
-        dur = len(audio) / SR
-        print(f"[relay] {i}/{len(segments)} {voice:<7} 오디오 {dur:5.1f}초 / 생성 {gen:5.1f}초 / RTF {gen/dur if dur else 0:.2f}x", flush=True)
 
     merged = np.concatenate(chunks)
     dst = pathlib.Path(args.out)
@@ -180,6 +233,7 @@ def main():
         "warmup_gen_sec": round(warmup_gen, 2),
         "rtf": round(total_gen / duration, 3) if duration else None,
         "segments": len(segments),
+        "reused": reused,
         "voices": assign,
     }
     print("RELAY_RESULT " + json.dumps(summary, ensure_ascii=False), flush=True)
